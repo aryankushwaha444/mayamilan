@@ -1,11 +1,22 @@
-// src/screens/UserProfileScreen.tsx
-import React, { useState, useEffect, useCallback } from "react";
+// src/screens/main/UserProfileScreen.tsx
+//
+// Other user's profile screen.
+//
+// SECURITY FIXES:
+// - route userId must be ObjectId
+// - all photos pass isSafeMediaUrl + normalizeMediaUrl
+// - lightbox uses only safe photos
+// - report input is control-char stripped and capped
+// - like/block/message actions use validated ObjectId
+// - blocked errors are generic to avoid privacy leaks
+// - uses RemoteImage for iOS-safe rendering
+
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  Image,
   TouchableOpacity,
   Dimensions,
   Modal,
@@ -16,16 +27,48 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
+
+import RemoteImage from "../../components/common/RemoteImage";
+
 import { colors, brand, radius, cardShadow } from "../../theme";
 import { likeCandidate, unlikeCandidate } from "../../api/discovery";
 import { getUserProfile, reportUser, toggleBlockUser } from "../../api/user";
+import {
+  isObjectId,
+  isSafeMediaUrl,
+  normalizeMediaUrl,
+} from "../../utils/media";
 
 const { width } = Dimensions.get("window");
+
+const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
+
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g;
+
+const cleanText = (v: unknown, max = 120): string =>
+  typeof v === "string"
+    ? v.replace(CONTROL_CHARS_RE, "").trim().slice(0, max)
+    : "";
+
+const cleanMultiline = (v: unknown, max = 1000): string =>
+  typeof v === "string"
+    ? v.replace(CONTROL_CHARS_RE, "").trim().slice(0, max)
+    : "";
+
+type SafePhoto = {
+  key: string;
+  uri: string;
+};
 
 export default function UserProfileScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
+
+  const rawUserId =
+    typeof route.params?.userId === "string" ? route.params.userId.trim() : "";
+
+  const userId = isObjectId(rawUserId) ? rawUserId : null;
 
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -44,15 +87,9 @@ export default function UserProfileScreen() {
   const [reportMessage, setReportMessage] = useState("");
   const [isReporting, setIsReporting] = useState(false);
 
-  const userId = route.params?.userId;
-
-  const isValidUserId = (id: string): boolean => {
-    return typeof id === "string" && id.length > 0 && id.length <= 100;
-  };
-
   const fetchProfile = useCallback(async () => {
-    if (!userId || !isValidUserId(userId)) {
-      setError("Invalid user ID");
+    if (!userId) {
+      setError("User not found");
       setLoading(false);
       return;
     }
@@ -60,21 +97,25 @@ export default function UserProfileScreen() {
     try {
       setLoading(true);
       setError("");
+
       const data: any = await getUserProfile(userId);
 
-      if (data.success) {
+      if (data?.success && data?.user) {
         setProfile(data.user);
-        setIsLiked(data.user.isLiked || false);
-        setIsMatched(data.user.isMatched || false);
+        setIsLiked(Boolean(data.user.isLiked));
+        setIsMatched(Boolean(data.user.isMatched));
         setIsBlocked(false);
+      } else {
+        setError("User not found");
+        setProfile(null);
       }
     } catch (err: any) {
-      if (err.response?.status === 403 && err.response?.data?.blocked) {
+      // Generic error prevents leaking whether user exists/blocked you.
+      setError("User not found");
+      setProfile(null);
+
+      if (err?.response?.status === 403 && err?.response?.data?.blocked) {
         setIsBlocked(true);
-        setError("You cannot view this profile");
-      } else {
-        console.error("Failed to fetch profile:", err);
-        setError(err.response?.data?.message || "Unable to load profile");
       }
     } finally {
       setLoading(false);
@@ -85,31 +126,74 @@ export default function UserProfileScreen() {
     fetchProfile();
   }, [fetchProfile]);
 
+  const safePhotos = useMemo<SafePhoto[]>(() => {
+    const arr = Array.isArray(profile?.photos) ? profile.photos : [];
+
+    return arr
+      .map((p: any, i: number) => {
+        const raw = typeof p === "string" ? p : p?.url || p?.secure_url || null;
+
+        const safe = isSafeMediaUrl(raw) ? raw : null;
+        const uri = safe ? normalizeMediaUrl(safe) : null;
+
+        if (!uri) return null;
+
+        return {
+          key:
+            cleanText(p?.publicId, 120) ||
+            (isObjectId(p?._id) ? String(p._id) : `photo-${i}`),
+          uri,
+        };
+      })
+      .filter(Boolean) as SafePhoto[];
+  }, [profile?.photos]);
+
+  const displayName = cleanText(profile?.name, 60) || "Member";
+  const displayOccupation =
+    cleanText(profile?.occupation, 60) || "Professional";
+  const displayCity = cleanText(profile?.location?.city, 60) || "Nepal";
+  const displayBio = cleanText(profile?.bio, 1000);
+  const displayRashi = cleanText(profile?.rashi, 40);
+  const displayGotra = cleanText(profile?.gotra, 40);
+  const displayCaste = cleanText(profile?.caste, 40);
+  const displayReligion = cleanText(profile?.religion, 40);
+  const displayEducation = cleanText(profile?.education, 60);
+  const displayHeight = cleanText(profile?.height, 30);
+  const displayGoal = cleanText(profile?.relationshipGoal, 60);
+
+  const matchScore = Number(profile?.matchScore);
+  const safeMatchScore =
+    Number.isFinite(matchScore) && matchScore >= 0 && matchScore <= 100
+      ? Math.floor(matchScore)
+      : null;
+
+  const targetId = isObjectId(profile?._id) ? String(profile._id) : null;
+
   const handleLikeToggle = async () => {
-    if (!profile || isProcessingLike || isBlocked) return;
+    if (!targetId || isProcessingLike || isBlocked) return;
 
     setIsProcessingLike(true);
     const previousLiked = isLiked;
 
     try {
       if (isLiked) {
-        await unlikeCandidate(profile._id);
+        await unlikeCandidate(targetId);
         setIsLiked(false);
         setIsMatched(false);
       } else {
-        const res: any = await likeCandidate(profile._id);
+        const res: any = await likeCandidate(targetId);
         setIsLiked(true);
+
         if (res?.matched) {
           setIsMatched(true);
           Alert.alert(
             "It's a Match! 💕",
-            `You and ${profile.name} liked each other!`
+            `You and ${displayName} liked each other!`
           );
         }
       }
-    } catch (err: any) {
+    } catch {
       setIsLiked(previousLiked);
-      console.error("Failed to toggle like:", err);
       Alert.alert("Error", "Failed to update. Please try again.");
     } finally {
       setIsProcessingLike(false);
@@ -117,31 +201,34 @@ export default function UserProfileScreen() {
   };
 
   const handleBlockToggle = async () => {
-    if (!userId || isBlocking || !isValidUserId(userId)) return;
+    if (!userId || isBlocking) return;
 
     setIsBlocking(true);
+
     try {
       const res: any = await toggleBlockUser(userId);
-      setIsBlocked(res.blocked);
+      setIsBlocked(Boolean(res?.blocked));
+
       Alert.alert(
-        res.blocked ? "User Blocked 🚫" : "User Unblocked",
-        res.blocked
-          ? `${profile?.name} has been blocked successfully.`
-          : `${profile?.name} has been unblocked.`
+        res?.blocked ? "User Blocked 🚫" : "User Unblocked",
+        res?.blocked
+          ? `${displayName} has been blocked successfully.`
+          : `${displayName} has been unblocked.`
       );
+
       setShowBlockConfirm(false);
 
-      if (res.blocked) {
-        setError("You cannot view this profile");
+      if (res?.blocked) {
+        setError("User not found");
+        setProfile(null);
       } else {
         setError("");
         fetchProfile();
       }
     } catch (err: any) {
-      console.error("Failed to toggle block:", err);
       Alert.alert(
         "Error",
-        err.response?.data?.message || "Failed to update block status"
+        err?.response?.data?.message || "Failed to update block status"
       );
     } finally {
       setIsBlocking(false);
@@ -149,72 +236,47 @@ export default function UserProfileScreen() {
   };
 
   const handleReport = async () => {
-    if (!userId || !reportMessage.trim() || isReporting) return;
+    if (!userId || isReporting) return;
 
-    const trimmedMessage = reportMessage.trim();
+    const cleanReport = cleanMultiline(reportMessage, 1000);
 
-    // Validate message length
-    if (trimmedMessage.length < 10) {
+    if (cleanReport.length < 10) {
       Alert.alert(
         "Report Too Short",
-        `Please provide at least 10 characters (currently ${trimmedMessage.length}). More details help us investigate better.`
+        `Please provide at least ${10 - cleanReport.length} more characters.`
       );
       return;
     }
-
-    if (trimmedMessage.length > 1000) {
-      Alert.alert(
-        "Report Too Long",
-        "Please keep your report under 1000 characters."
-      );
-      return;
-    }
-
-    // Basic XSS prevention
-    const sanitizedMessage = trimmedMessage.replace(/<[^>]*>/g, "");
 
     setIsReporting(true);
+
     try {
-      const res: any = await reportUser(userId, sanitizedMessage);
+      const res: any = await reportUser(userId, cleanReport);
 
-      // Check for cooldown error
-      if (
-        res.message?.includes("24 hours") ||
-        res.message?.includes("already reported")
-      ) {
-        Alert.alert(
-          "Report Already Submitted",
-          "You have already reported this user recently. Please wait 24 hours before submitting another report.",
-          [{ text: "OK" }]
-        );
-      } else {
-        Alert.alert(
-          "Report Submitted ",
-          res.message ||
-            "Thank you for your report. Our team will review it soon."
-        );
-        setShowReportModal(false);
-        setReportMessage("");
-      }
+      Alert.alert(
+        "Report Submitted",
+        res?.message ||
+          "Thank you for your report. Our team will review it soon."
+      );
+
+      setShowReportModal(false);
+      setReportMessage("");
     } catch (err: any) {
-      console.error("Failed to report user:", err);
-
-      // Handle 429 Too Many Requests (cooldown)
-      if (err.response?.status === 429) {
+      if (err?.response?.status === 429) {
         Alert.alert(
           "Please Wait",
           "You've already reported this user recently. Please wait 24 hours before submitting another report."
         );
-      } else if (err.response?.status === 400) {
+      } else if (err?.response?.status === 400) {
         Alert.alert(
           "Invalid Report",
-          err.response?.data?.message ||
+          err?.response?.data?.message ||
             "Please provide a valid report message."
         );
       } else {
         Alert.alert(
           "Error",
-          err.response?.data?.message ||
+          err?.response?.data?.message ||
             "Failed to submit report. Please try again."
         );
       }
@@ -223,20 +285,24 @@ export default function UserProfileScreen() {
     }
   };
 
-  const calculateAge = (dateOfBirth: string) => {
-    if (!dateOfBirth) return null;
+  const calculateAge = (dateOfBirth: unknown) => {
+    if (typeof dateOfBirth !== "string") return null;
+
     const birthDate = new Date(dateOfBirth);
     if (isNaN(birthDate.getTime())) return null;
+
     const today = new Date();
     let age = today.getFullYear() - birthDate.getFullYear();
     const monthDiff = today.getMonth() - birthDate.getMonth();
+
     if (
       monthDiff < 0 ||
       (monthDiff === 0 && today.getDate() < birthDate.getDate())
     ) {
       age--;
     }
-    return age >= 0 ? age : null;
+
+    return age >= 0 && age < 150 ? age : null;
   };
 
   if (loading) {
@@ -250,7 +316,7 @@ export default function UserProfileScreen() {
     );
   }
 
-  if (error || !profile) {
+  if (error || !profile || !targetId) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
         <View style={styles.centerContainer}>
@@ -260,9 +326,11 @@ export default function UserProfileScreen() {
             color={colors.subtext}
           />
           <Text style={styles.errorTitle}>{error || "User not found"}</Text>
+
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => navigation.goBack()}
+            accessibilityLabel="Go back"
           >
             <Ionicons name="arrow-back" size={16} color={colors.white} />
             <Text style={styles.backButtonText}>Go Back</Text>
@@ -273,7 +341,6 @@ export default function UserProfileScreen() {
   }
 
   const age = calculateAge(profile.dateOfBirth);
-  const photos = profile.photos || [];
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -282,40 +349,40 @@ export default function UserProfileScreen() {
         contentContainerStyle={{ paddingBottom: 16 }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Hero Image Section */}
         <View style={styles.heroWrap}>
-          {photos.length > 0 ? (
+          {safePhotos.length > 0 ? (
             <TouchableOpacity
               style={styles.heroImageContainer}
               onPress={() => setLightboxIndex(0)}
               activeOpacity={0.9}
+              accessibilityLabel="Open profile photo"
             >
-              <Image
-                source={{ uri: photos[0]?.url }}
+              <RemoteImage
+                source={{ uri: safePhotos[0].uri }}
                 style={styles.heroImg}
                 resizeMode="cover"
+                recyclingKey={`hero-${safePhotos[0].key}`}
               />
             </TouchableOpacity>
           ) : (
             <View style={styles.heroImgPlaceholder}>
-              <Ionicons
-                name="person-outline"
-                size={120}
-                color={colors.subtext}
+              <RemoteImage
+                source={DEFAULT_AVATAR}
+                style={styles.heroImg}
+                resizeMode="cover"
               />
             </View>
           )}
 
-          {/* Back Button */}
           <TouchableOpacity
             style={[styles.floatingBackBtn, { top: insets.top + 10 }]}
             onPress={() => navigation.goBack()}
             activeOpacity={0.8}
+            accessibilityLabel="Go back"
           >
             <Ionicons name="arrow-back" size={24} color={colors.white} />
           </TouchableOpacity>
 
-          {/* Online Badge */}
           {profile.isOnline && (
             <View style={styles.onlineBadge}>
               <View style={styles.onlineDot} />
@@ -324,141 +391,152 @@ export default function UserProfileScreen() {
           )}
         </View>
 
-        {/* User Info Section - Below Image */}
         <View style={styles.userInfoSection}>
           <View style={styles.nameRow}>
-            <Text style={styles.nameText}>{profile.name}</Text>
+            <Text style={styles.nameText} numberOfLines={1}>
+              {displayName}
+            </Text>
+
             {profile.isVerified && (
               <Ionicons name="checkmark-circle" size={24} color="#10b981" />
             )}
           </View>
 
           <View style={styles.infoRow}>
-            <Text style={styles.infoText}>{age ? `${age} years` : ""}</Text>
-            <Text style={styles.bullet}>•</Text>
             <Text style={styles.infoText}>
-              {profile.occupation || "Professional"}
+              {age !== null ? `${age} years` : ""}
+            </Text>
+
+            {age !== null && <Text style={styles.bullet}>•</Text>}
+
+            <Text style={styles.infoText} numberOfLines={1}>
+              {displayOccupation}
             </Text>
           </View>
 
           <View style={styles.locationRow}>
             <Ionicons name="location" size={16} color={colors.subtext} />
-            <Text style={styles.locationText}>
-              {profile.location?.city || "Nepal"}
+            <Text style={styles.locationText} numberOfLines={1}>
+              {displayCity}
             </Text>
           </View>
 
-          {profile.matchScore && (
+          {safeMatchScore !== null && (
             <View style={styles.matchScoreBadge}>
               <Ionicons name="sparkles" size={16} color="#fbbf24" />
-              <Text style={styles.matchScoreText}>
-                {profile.matchScore}% Match
-              </Text>
+              <Text style={styles.matchScoreText}>{safeMatchScore}% Match</Text>
             </View>
           )}
         </View>
 
-        {/* Profile Details */}
         <View style={styles.detailsContent}>
-          {profile.bio && (
+          {!!displayBio && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Ionicons name="person-outline" size={18} color={brand.from} />
-                <Text style={styles.cardTitle}>About {profile.name}</Text>
+                <Text style={styles.cardTitle}>About {displayName}</Text>
               </View>
-              <Text style={styles.bioText}>{profile.bio}</Text>
+              <Text style={styles.bioText}>{displayBio}</Text>
             </View>
           )}
 
-          {(profile.rashi ||
-            profile.gotra ||
-            profile.caste ||
-            profile.religion) && (
+          {(displayRashi ||
+            displayGotra ||
+            displayCaste ||
+            displayReligion) && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Ionicons name="moon-outline" size={18} color={brand.to} />
                 <Text style={styles.cardTitle}>Horoscope & Background</Text>
               </View>
+
               <View style={styles.statsGrid}>
-                {profile.rashi && (
+                {!!displayRashi && (
                   <View style={styles.statBox}>
                     <Text style={styles.statLabel}>Rashi</Text>
-                    <Text style={styles.statVal}>{profile.rashi}</Text>
+                    <Text style={styles.statVal}>{displayRashi}</Text>
                   </View>
                 )}
-                {profile.gotra && (
+
+                {!!displayGotra && (
                   <View style={styles.statBox}>
                     <Text style={styles.statLabel}>Gotra</Text>
-                    <Text style={styles.statVal}>{profile.gotra}</Text>
+                    <Text style={styles.statVal}>{displayGotra}</Text>
                   </View>
                 )}
-                {profile.caste && (
+
+                {!!displayCaste && (
                   <View style={styles.statBox}>
                     <Text style={styles.statLabel}>Caste</Text>
-                    <Text style={styles.statVal}>{profile.caste}</Text>
+                    <Text style={styles.statVal}>{displayCaste}</Text>
                   </View>
                 )}
-                {profile.religion && (
+
+                {!!displayReligion && (
                   <View style={styles.statBox}>
                     <Text style={styles.statLabel}>Religion</Text>
-                    <Text style={styles.statVal}>{profile.religion}</Text>
+                    <Text style={styles.statVal}>{displayReligion}</Text>
                   </View>
                 )}
               </View>
             </View>
           )}
 
-          {(profile.education || profile.height) && (
+          {(displayEducation || displayHeight || displayGoal) && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Ionicons name="briefcase-outline" size={18} color={brand.to} />
                 <Text style={styles.cardTitle}>Education & Details</Text>
               </View>
+
               <View style={styles.statsGrid}>
-                {profile.education && (
+                {!!displayEducation && (
                   <View style={styles.statBox}>
                     <Text style={styles.statLabel}>Education</Text>
-                    <Text style={styles.statVal}>{profile.education}</Text>
+                    <Text style={styles.statVal}>{displayEducation}</Text>
                   </View>
                 )}
-                {profile.height && (
+
+                {!!displayHeight && (
                   <View style={styles.statBox}>
                     <Text style={styles.statLabel}>Height</Text>
-                    <Text style={styles.statVal}>{profile.height}</Text>
+                    <Text style={styles.statVal}>{displayHeight}</Text>
                   </View>
                 )}
-                {profile.relationshipGoal && (
+
+                {!!displayGoal && (
                   <View style={[styles.statBox, styles.fullWidth]}>
                     <Text style={styles.statLabel}>Looking For</Text>
-                    <Text style={styles.statVal}>
-                      {profile.relationshipGoal}
-                    </Text>
+                    <Text style={styles.statVal}>{displayGoal}</Text>
                   </View>
                 )}
               </View>
             </View>
           )}
 
-          {photos.length > 1 && (
+          {safePhotos.length > 1 && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Ionicons name="images-outline" size={18} color={brand.to} />
                 <Text style={styles.cardTitle}>
-                  More Photos ({photos.length})
+                  More Photos ({safePhotos.length})
                 </Text>
               </View>
+
               <View style={styles.photosGrid}>
-                {photos.slice(1).map((photo: any, index: number) => (
+                {safePhotos.slice(1).map((photo, index) => (
                   <TouchableOpacity
-                    key={photo._id || index}
+                    key={photo.key}
                     style={styles.photoThumb}
                     onPress={() => setLightboxIndex(index + 1)}
                     activeOpacity={0.9}
+                    accessibilityLabel={`Open photo ${index + 2}`}
                   >
-                    <Image
-                      source={{ uri: photo.url }}
+                    <RemoteImage
+                      source={{ uri: photo.uri }}
                       style={styles.photoThumbImg}
                       resizeMode="cover"
+                      recyclingKey={`thumb-${photo.key}`}
                     />
                   </TouchableOpacity>
                 ))}
@@ -470,7 +548,7 @@ export default function UserProfileScreen() {
             <View style={styles.matchedBanner}>
               <Ionicons name="heart" size={24} color={colors.white} />
               <Text style={styles.matchedText}>
-                You are matched with {profile.name}!
+                You are matched with {displayName}!
               </Text>
             </View>
           )}
@@ -483,7 +561,7 @@ export default function UserProfileScreen() {
           )}
         </View>
       </ScrollView>
-      {/* Bottom Action Bar */}
+
       <View
         style={[
           styles.bottomBar,
@@ -501,6 +579,7 @@ export default function UserProfileScreen() {
           onPress={handleLikeToggle}
           disabled={isBlocked || isProcessingLike}
           activeOpacity={0.8}
+          accessibilityLabel={isLiked ? "Unlike user" : "Like user"}
         >
           {isProcessingLike ? (
             <ActivityIndicator size="small" color={colors.white} />
@@ -522,9 +601,10 @@ export default function UserProfileScreen() {
           <TouchableOpacity
             style={styles.messageButton}
             onPress={() =>
-              navigation.navigate("ChatDetail", { userId: profile._id })
+              navigation.navigate("ChatDetail", { userId: targetId })
             }
             activeOpacity={0.8}
+            accessibilityLabel="Message user"
           >
             <Ionicons name="chatbubble" size={20} color={colors.white} />
             <Text style={styles.messageButtonText}>Message</Text>
@@ -537,6 +617,7 @@ export default function UserProfileScreen() {
             onPress={() => setShowReportModal(true)}
             disabled={isBlocked}
             activeOpacity={0.8}
+            accessibilityLabel="Report user"
           >
             <Ionicons name="flag-outline" size={18} color="#f59e0b" />
             <Text style={styles.reportButtonText}>Report</Text>
@@ -549,6 +630,7 @@ export default function UserProfileScreen() {
             ]}
             onPress={() => setShowBlockConfirm(true)}
             activeOpacity={0.8}
+            accessibilityLabel={isBlocked ? "Unblock user" : "Block user"}
           >
             <Ionicons
               name={isBlocked ? "lock-open-outline" : "ban-outline"}
@@ -566,9 +648,9 @@ export default function UserProfileScreen() {
           </TouchableOpacity>
         </View>
       </View>
-      {/* Photo Lightbox Modal */}
+
       <Modal
-        visible={lightboxIndex !== null}
+        visible={lightboxIndex !== null && safePhotos.length > 0}
         transparent
         animationType="fade"
         onRequestClose={() => setLightboxIndex(null)}
@@ -577,24 +659,31 @@ export default function UserProfileScreen() {
           <TouchableOpacity
             style={styles.lightboxClose}
             onPress={() => setLightboxIndex(null)}
+            accessibilityLabel="Close photo"
           >
             <Ionicons name="close" size={32} color={colors.white} />
           </TouchableOpacity>
-          {photos[lightboxIndex!]?.url && (
-            <Image
-              source={{ uri: photos[lightboxIndex!]?.url }}
+
+          {lightboxIndex !== null && safePhotos[lightboxIndex] && (
+            <RemoteImage
+              source={{ uri: safePhotos[lightboxIndex].uri }}
               style={styles.lightboxImage}
               resizeMode="contain"
+              recyclingKey={`lightbox-${safePhotos[lightboxIndex].key}`}
             />
           )}
-          {photos.length > 1 && (
+
+          {safePhotos.length > 1 && (
             <View style={styles.lightboxNav}>
               <TouchableOpacity
                 style={styles.lightboxNavButton}
                 onPress={() => {
-                  if (lightboxIndex! > 0) setLightboxIndex(lightboxIndex! - 1);
+                  if (lightboxIndex !== null && lightboxIndex > 0) {
+                    setLightboxIndex(lightboxIndex - 1);
+                  }
                 }}
                 disabled={lightboxIndex === 0}
+                accessibilityLabel="Previous photo"
               >
                 <Ionicons
                   name="chevron-back"
@@ -602,22 +691,31 @@ export default function UserProfileScreen() {
                   color={lightboxIndex === 0 ? "#666" : colors.white}
                 />
               </TouchableOpacity>
+
               <Text style={styles.lightboxCounter}>
-                {lightboxIndex! + 1} / {photos.length}
+                {(lightboxIndex ?? 0) + 1} / {safePhotos.length}
               </Text>
+
               <TouchableOpacity
                 style={styles.lightboxNavButton}
                 onPress={() => {
-                  if (lightboxIndex! < photos.length - 1)
-                    setLightboxIndex(lightboxIndex! + 1);
+                  if (
+                    lightboxIndex !== null &&
+                    lightboxIndex < safePhotos.length - 1
+                  ) {
+                    setLightboxIndex(lightboxIndex + 1);
+                  }
                 }}
-                disabled={lightboxIndex === photos.length - 1}
+                disabled={lightboxIndex === safePhotos.length - 1}
+                accessibilityLabel="Next photo"
               >
                 <Ionicons
                   name="chevron-forward"
                   size={32}
                   color={
-                    lightboxIndex === photos.length - 1 ? "#666" : colors.white
+                    lightboxIndex === safePhotos.length - 1
+                      ? "#666"
+                      : colors.white
                   }
                 />
               </TouchableOpacity>
@@ -625,8 +723,7 @@ export default function UserProfileScreen() {
           )}
         </View>
       </Modal>
-      // Update the Report Modal section with these changes:
-      {/* Report Modal */}
+
       <Modal
         visible={showReportModal}
         transparent
@@ -635,25 +732,30 @@ export default function UserProfileScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.reportModalContent}>
-            {" "}
-            {/* Changed from modalContent */}
             <View style={styles.modalHeader}>
               <View style={styles.modalTitleRow}>
                 <Ionicons name="flag" size={24} color="#f59e0b" />
                 <Text style={[styles.modalTitle, { color: "#92400e" }]}>
-                  Report {profile.name}
+                  Report {displayName}
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setShowReportModal(false)}>
+
+              <TouchableOpacity
+                onPress={() => setShowReportModal(false)}
+                accessibilityLabel="Close report dialog"
+              >
                 <Ionicons name="close" size={24} color="#78350f" />
               </TouchableOpacity>
             </View>
+
             <Text style={[styles.modalSubtitle, { color: "#78350f" }]}>
               Tell us what's wrong. Our moderation team will review this report.
             </Text>
+
             <Text style={[styles.label, { color: "#92400e" }]}>
               Reason for reporting *
             </Text>
+
             <View style={styles.textareaContainer}>
               <TextInput
                 style={[
@@ -673,11 +775,12 @@ export default function UserProfileScreen() {
                 textAlignVertical="top"
                 autoCapitalize="sentences"
               />
+
               <Text style={[styles.charCount, { color: "#b45309" }]}>
                 {reportMessage.length}/1000
               </Text>
             </View>
-            {/* Show validation message */}
+
             {reportMessage.trim().length > 0 &&
               reportMessage.trim().length < 10 && (
                 <Text style={styles.validationText}>
@@ -685,6 +788,7 @@ export default function UserProfileScreen() {
                   characters
                 </Text>
               )}
+
             <View style={styles.modalButtons}>
               <TouchableOpacity
                 style={styles.cancelButton}
@@ -695,6 +799,7 @@ export default function UserProfileScreen() {
               >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
+
               <TouchableOpacity
                 style={[
                   styles.submitReportButton,
@@ -719,7 +824,7 @@ export default function UserProfileScreen() {
           </View>
         </View>
       </Modal>
-      {/* Block Confirmation Modal */}
+
       <Modal
         visible={showBlockConfirm}
         transparent
@@ -737,16 +842,18 @@ export default function UserProfileScreen() {
                 />
                 <Text style={styles.modalTitle}>
                   {isBlocked
-                    ? `Unblock ${profile.name}?`
-                    : `Block ${profile.name}?`}
+                    ? `Unblock ${displayName}?`
+                    : `Block ${displayName}?`}
                 </Text>
               </View>
             </View>
+
             <Text style={styles.modalSubtitle}>
               {isBlocked
                 ? "They will be able to see your profile and send you messages again."
                 : "They won't be able to see your profile, send you messages, or match with you. You can unblock them anytime."}
             </Text>
+
             <View style={styles.modalButtons}>
               <TouchableOpacity
                 style={styles.cancelButton}
@@ -754,6 +861,7 @@ export default function UserProfileScreen() {
               >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
+
               <TouchableOpacity
                 style={[
                   styles.confirmBlockButton,
@@ -876,7 +984,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  // User info section below image
   userInfoSection: {
     padding: 20,
     backgroundColor: colors.card,

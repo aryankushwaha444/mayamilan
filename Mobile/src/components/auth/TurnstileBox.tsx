@@ -65,20 +65,6 @@ function cleanText(x: unknown, max = 180): string {
     .slice(0, max);
 }
 
-function makeNonce(): string {
-  try {
-    const bytes = Crypto.getRandomBytesSync(16);
-
-    return Array.from(bytes, (b) =>
-      b.toString(16).padStart(2, "0")
-    ).join("");
-  } catch {
-    return `${Date.now().toString(36)}-${Math.random()
-      .toString(36)
-      .slice(2)}`;
-  }
-}
-
 function getOrigin(url: string): string {
   const m = /^(https?:\/\/[^/?#]+)/i.exec(url);
   return m ? m[1] : "";
@@ -101,18 +87,44 @@ export function TurnstileBox({
 }: TurnstileBoxProps) {
   const webRef = useRef<any>(null);
 
-  const nonceRef = useRef<string>(makeNonce());
+  const nonceRef = useRef<string>("");
   const consumedRef = useRef<boolean>(false);
 
-  const [nonce, setNonce] = useState<string>(nonceRef.current);
+  const [nonce, setNonce] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState<boolean>(false);
 
   const bootstrapOrigin = useMemo(() => getOrigin(BOOTSTRAP_URL), []);
   const bootstrapHost = useMemo(() => getHost(BOOTSTRAP_URL), []);
 
+  const generateNonce = useCallback(async () => {
+    let next = "";
+
+    try {
+      const bytes = (await Crypto.getRandomBytesAsync(16)) as Uint8Array;
+
+      next = Array.from(bytes, (b: number) =>
+        b.toString(16).padStart(2, "0")
+      ).join("");
+    } catch {
+      next = `${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2)}-${Math.random().toString(36).slice(2)}`;
+    }
+
+    nonceRef.current = next;
+    consumedRef.current = false;
+    setNonce(next);
+  }, []);
+
+  useEffect(() => {
+    void generateNonce();
+  }, [generateNonce]);
+
   const src = useMemo(() => {
-    if (!SITEKEY || !bootstrapOrigin || !bootstrapHost) return null;
+    if (!SITEKEY || !bootstrapOrigin || !bootstrapHost || !nonce) {
+      return null;
+    }
 
     const base = BOOTSTRAP_URL.split("#")[0];
     const sep = base.includes("?") ? "&" : "?";
@@ -192,10 +204,8 @@ export function TurnstileBox({
     setError(null);
     setReady(false);
 
-    const next = makeNonce();
-    nonceRef.current = next;
-    setNonce(next);
-  }, []);
+    void generateNonce();
+  }, [generateNonce]);
 
   useEffect(() => {
     consumedRef.current = false;
@@ -350,13 +360,24 @@ true;
     );
   }
 
-  if (!bootstrapOrigin || !bootstrapHost || !src) {
+  if (!bootstrapOrigin || !bootstrapHost) {
     return (
       <View style={[st.box, { height }]}>
         <Text style={st.errTitle}>Turnstile bootstrap invalid</Text>
         <Text style={st.errBody}>
           EXPO_PUBLIC_TURNSTILE_BOOTSTRAP_URL must be a valid HTTPS URL.
         </Text>
+      </View>
+    );
+  }
+
+  if (!nonce || !src) {
+    return (
+      <View style={[st.box, { height }]}>
+        <View style={st.loading}>
+          <ActivityIndicator color="#7c3aed" />
+          <Text style={st.loadingText}>Preparing verification…</Text>
+        </View>
       </View>
     );
   }

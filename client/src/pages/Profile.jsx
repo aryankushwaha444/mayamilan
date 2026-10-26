@@ -7,8 +7,13 @@ import { useAlert } from "../context/AlertContext";
 import Loader from "../components/Loader.jsx";
 import SEO from "../components/SEO";
 import { compressProfilePhoto } from "../utils/imageCompressor";
-import { cardImg, avatarImg } from "../utils/cloudinary";
-import { DEFAULT_AVATAR, onAvatarError } from "../utils/avatarFallback";
+import SafeImage from "../components/SafeImage.jsx";
+import {
+  safeCardImg,
+  safeAvatarImg,
+  sanitizeText,
+  DEFAULT_AVATAR,
+} from "../utils/mediaSecurity";
 import api from "../utils/api";
 import {
   getMyProfile,
@@ -20,6 +25,15 @@ import {
 const MAX_PHOTOS = 6;
 const MAX_FILE_SIZE_MB = 10;
 const MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024;
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+
+const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp|gif)$/i;
 
 function Profile() {
   const { user: authUser, updateUser, logout } = useAuth();
@@ -130,6 +144,19 @@ function Profile() {
   const handleUploadPhoto = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
+
+    if (
+      !ALLOWED_IMAGE_TYPES.has(file.type) ||
+      !ALLOWED_IMAGE_EXT.test(file.name || "")
+    ) {
+      toast.warning(
+        "Only JPG, PNG, WEBP, or GIF images are allowed",
+        "Invalid File Type",
+        3000
+      );
+      event.target.value = "";
+      return;
+    }
 
     setError("");
     setSuccess("");
@@ -297,8 +324,8 @@ function Profile() {
   return (
     <>
       <SEO
-        title={`My Profile — ${profile.name} | Maya Milan`}
-        description={`View and manage your Maya Milan dating profile.`}
+        title={`My Profile — ${sanitizeText(profile.name, 80)} | Maya Milan`}
+        description="View and manage your Maya Milan dating profile."
         path="/profile"
         noIndex
       />
@@ -387,17 +414,21 @@ function Profile() {
                       key={photo.publicId || `idx-${index}`}
                     >
                       <div className="profile-photo-card position-relative">
-                        <img
-                          src={cardImg(photo.url)}
-                          alt={`${profile.name} photo ${index + 1}`}
+                        <SafeImage
+                          src={safeCardImg(photo.url)}
+                          alt={`${sanitizeText(profile.name, 60)} photo ${
+                            index + 1
+                          }`}
                           className="profile-photo"
                           loading="lazy"
-                          onError={onAvatarError}
                           onClick={() => setLightboxIndex(index)}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
-                            /* ... */
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setLightboxIndex(index);
+                            }
                           }}
                         />
                         {photo.isPrimary && (
@@ -470,13 +501,13 @@ function Profile() {
               <div className="d-flex align-items-center gap-3 mb-4">
                 <div className="profile-avatar">
                   {primaryPhoto?.url ? (
-                    <img
-                      src={avatarImg(primaryPhoto.url)}
+                    <SafeImage
+                      src={safeAvatarImg(primaryPhoto?.url)}
                       alt=""
-                      onError={onAvatarError}
+                      style={{ objectFit: "cover" }}
                     />
                   ) : (
-                    <img
+                    <SafeImage
                       src={DEFAULT_AVATAR}
                       alt=""
                       style={{ objectFit: "contain", background: "#f1f5f9" }}

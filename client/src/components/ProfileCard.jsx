@@ -1,11 +1,18 @@
 import { useMemo, memo, useState } from "react";
 import { Link } from "react-router-dom";
-import { cardImg } from "../utils/cloudinary";
-import { DEFAULT_AVATAR, onAvatarError } from "../utils/avatarFallback"; // ✅ ADD THIS LINE
+import SafeImage from "./SafeImage.jsx";
+import {
+  safeCardImg,
+  isValidObjectId,
+  sanitizeText,
+} from "../utils/mediaSecurity";
 
 // ✅ Moved helper functions outside the component for better performance and readability
 function calculateAge(dateOfBirth) {
   if (!dateOfBirth) return null;
+
+  const safeUserId = isValidObjectId(user?._id) ? String(user._id) : null;
+  const displayName = sanitizeText(user?.name, 60) || "User";
 
   const birthDate = new Date(dateOfBirth);
 
@@ -72,18 +79,18 @@ function ProfileCard({ user, onLike, onPass }) {
     <div className="card border-0 shadow-sm h-100 profile-discovery-card">
       <div className="position-relative discovery-image-container">
         {primaryPhoto?.url ? (
-          <img
-            src={cardImg(primaryPhoto.url)}
-            alt={`${user.name}'s profile`}
+          <SafeImage
+            src={safeCardImg(primaryPhoto?.url)}
+            alt={`${displayName}'s profile`}
             loading="lazy"
             decoding="async"
             className="card-img-top discovery-profile-image"
-            onError={onAvatarError}
+            style={{ objectFit: "cover" }}
           />
         ) : (
-          <img
+          <SafeImage
             src={DEFAULT_AVATAR}
-            alt={`${user.name} — no photo`}
+            alt={`${displayName} — no photo`}
             className="card-img-top discovery-profile-image"
             style={{ objectFit: "contain", background: "#f1f5f9" }}
           />
@@ -182,14 +189,25 @@ function ProfileCard({ user, onLike, onPass }) {
             <i className="bi bi-x-lg" aria-hidden="true"></i>
           </button>
 
-          <Link
-            to={`/users/${user._id}`}
-            className="btn btn-outline-primary flex-fill"
-            title="View Profile"
-            aria-label={`View ${user.name}'s full profile`}
-          >
-            <i className="bi bi-person" aria-hidden="true"></i>
-          </Link>
+          {safeUserId ? (
+            <Link
+              to={`/users/${encodeURIComponent(safeUserId)}`}
+              className="btn btn-outline-primary flex-fill"
+              title="View Profile"
+              aria-label={`View ${displayName}'s full profile`}
+            >
+              <i className="bi bi-person" aria-hidden="true"></i>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-outline-secondary flex-fill"
+              disabled
+              aria-label={`Profile unavailable for ${displayName}`}
+            >
+              <i className="bi bi-person" aria-hidden="true"></i>
+            </button>
+          )}
 
           <button
             type="button"

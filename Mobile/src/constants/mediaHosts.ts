@@ -7,9 +7,11 @@
 //  - no arbitrary user-supplied hosts
 //  - only Cloudinary + this app's own known origins + optional explicit env hosts
 //
-// This exists because web can render relative URLs against the web origin,
-// while React Native cannot. We resolve relative URLs only against trusted
-// origins we control.
+// Two distinct lists:
+//  - MEDIA_HOSTS      : which HOSTS an ABSOLUTE url may use (trust gate)
+//  - RELATIVE_ORIGINS : which ORIGINS a RELATIVE path ("/uploads/x") is resolved
+//                       against. Static post images are served by the WEB origin,
+//                       NOT the API origin, so the API origin is excluded here.
 
 const DEV = typeof __DEV__ !== "undefined" && __DEV__;
 
@@ -34,40 +36,19 @@ const isValidHostname = (host: string): boolean => {
   );
 };
 
-const hostnameFromUrl = (input?: string | null): string | null => {
+const parseOrigin = (input?: string | null): string | null => {
   if (!input) return null;
 
   try {
     const u = new URL(input);
 
-    const allowedProtocol =
+    const okProto =
       u.protocol === "https:" ||
       (DEV &&
         u.protocol === "http:" &&
         isLoopbackHost(u.hostname.toLowerCase()));
 
-    if (!allowedProtocol) return null;
-
-    const host = u.hostname.toLowerCase();
-    return isValidHostname(host) ? host : null;
-  } catch {
-    return null;
-  }
-};
-
-const normalizeOrigin = (input?: string | null): string | null => {
-  if (!input) return null;
-
-  try {
-    const u = new URL(input);
-
-    const allowedProtocol =
-      u.protocol === "https:" ||
-      (DEV &&
-        u.protocol === "http:" &&
-        isLoopbackHost(u.hostname.toLowerCase()));
-
-    if (!allowedProtocol) return null;
+    if (!okProto) return null;
 
     return u.origin;
   } catch {
@@ -75,31 +56,52 @@ const normalizeOrigin = (input?: string | null): string | null => {
   }
 };
 
+const hostFromOrigin = (origin: string | null): string | null => {
+  if (!origin) return null;
+
+  try {
+    const h = new URL(origin).hostname.toLowerCase();
+    return isValidHostname(h) ? h : null;
+  } catch {
+    return null;
+  }
+};
+
+const siteOrigin = parseOrigin(trimEnv(process.env.EXPO_PUBLIC_SITE_URL));
+
+const mediaOrigin = parseOrigin(
+  trimEnv(process.env.EXPO_PUBLIC_MEDIA_BASE_URL)
+);
+
+const apiOrigin = parseOrigin(trimEnv(process.env.EXPO_PUBLIC_API_URL));
+
+// Hardcoded fallbacks so a missing env var never silently breaks the gate.
+const FALLBACK_SITE = parseOrigin("https://mayamilan.vercel.app");
+const FALLBACK_API = parseOrigin("https://mayamilan.onrender.com");
+
+const resolvedSite = siteOrigin || FALLBACK_SITE;
+const resolvedMedia = mediaOrigin || resolvedSite || FALLBACK_SITE;
+const resolvedApi = apiOrigin || FALLBACK_API;
+
+// RELATIVE paths resolve against the web/media origin ONLY.
+// The API origin is intentionally NOT in this list: it serves JSON, not post images.
+export const RELATIVE_ORIGINS = Array.from(
+  new Set([resolvedSite, resolvedMedia].filter((x): x is string => Boolean(x)))
+);
+
+// Trusted HOSTS for ABSOLUTE urls: Cloudinary + every origin we know about.
 const extraHosts = trimEnv(process.env.EXPO_PUBLIC_ALLOWED_MEDIA_HOSTS)
   .split(",")
   .map((s) => s.trim().toLowerCase())
   .filter(isValidHostname);
 
-const originInputs = [
-  trimEnv(process.env.EXPO_PUBLIC_MEDIA_BASE_URL),
-  trimEnv(process.env.EXPO_PUBLIC_SITE_URL),
-  trimEnv(process.env.EXPO_PUBLIC_API_URL),
-  "https://mayamilan.vercel.app",
-  "https://mayamilan.onrender.com",
-];
-
-const originHosts = originInputs
-  .map((x) => hostnameFromUrl(x))
-  .filter((x): x is string => Boolean(x));
-
 const baseHosts = [
-  // Cloudinary is the trusted storage CDN for uploaded media.
   "cloudinary.com",
 
-  // This app's own origins.
-  ...originHosts,
+  ...[resolvedSite, resolvedMedia, resolvedApi]
+    .map(hostFromOrigin)
+    .filter((x): x is string => Boolean(x)),
 
-  // Optional explicit trusted hosts from env.
   ...extraHosts,
 ];
 
@@ -113,15 +115,3 @@ export const MEDIA_HOSTS = uniqueHosts.map((host) => {
   const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(^|\\.)${escaped}$`, "i");
 });
-
-export const MEDIA_ORIGINS = Array.from(
-  new Set(
-    [
-      normalizeOrigin(trimEnv(process.env.EXPO_PUBLIC_MEDIA_BASE_URL)),
-      normalizeOrigin(trimEnv(process.env.EXPO_PUBLIC_SITE_URL)),
-      normalizeOrigin(trimEnv(process.env.EXPO_PUBLIC_API_URL)),
-      normalizeOrigin("https://mayamilan.vercel.app"),
-      normalizeOrigin("https://mayamilan.onrender.com"),
-    ].filter((x): x is string => Boolean(x))
-  )
-);

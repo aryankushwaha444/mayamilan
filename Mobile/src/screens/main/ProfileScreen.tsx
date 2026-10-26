@@ -1,23 +1,41 @@
-// src/screens/ProfileScreen.tsx
-import React, { useState, useEffect } from "react";
+// src/screens/main/ProfileScreen.tsx
+//
+// Own matrimonial biodata screen.
+//
+// SECURITY FIXES:
+// - removed hardcoded images.unsplash.com fallback
+// - all remote photos pass isSafeMediaUrl + normalizeMediaUrl
+// - all displayed strings are control-char stripped and capped
+// - uses RemoteImage for iOS-safe rendering
+
+import React, { useMemo, useState, useEffect } from "react";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  Image,
   TouchableOpacity,
-  Dimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
+
+import RemoteImage from "../../components/common/RemoteImage";
+
 import { colors, brand, radius, cardShadow } from "../../theme";
 import { useAuth } from "../../context/AuthContext";
 import { getMyProfile } from "../../api/user";
+import { isSafeMediaUrl, normalizeMediaUrl } from "../../utils/media";
 
-const { width } = Dimensions.get("window");
+const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
+
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g;
+
+const cleanText = (v: unknown, max = 120): string =>
+  typeof v === "string"
+    ? v.replace(CONTROL_CHARS_RE, "").trim().slice(0, max)
+    : "";
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
@@ -27,153 +45,215 @@ export default function ProfileScreen() {
   const [profile, setProfile] = useState<any>(user || {});
 
   useEffect(() => {
+    let cancelled = false;
+
     async function load() {
       try {
         const res = await getMyProfile();
-        if (res?.user) setProfile(res.user);
-      } catch {}
+        if (!cancelled && res?.user) setProfile(res.user);
+      } catch {
+        // Keep cached user profile on network failure.
+      }
     }
+
     load();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
-  const primaryPhoto =
-    profile?.photos?.find((p: any) => p.isPrimary)?.url ||
-    profile?.photos?.[0]?.url ||
-    "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800";
+  const primaryPhotoUri = useMemo(() => {
+    const photos = Array.isArray(profile?.photos) ? profile.photos : [];
+
+    const raw =
+      photos.find((p: any) => p?.isPrimary)?.url || photos?.[0]?.url || null;
+
+    const safe = isSafeMediaUrl(raw) ? raw : null;
+    return safe ? normalizeMediaUrl(safe) : null;
+  }, [profile?.photos]);
+
+  const displayName = cleanText(profile?.name, 60) || "MayaMilan Member";
+  const displayOccupation =
+    cleanText(profile?.occupation, 60) || "Professional";
+  const displayCity = cleanText(profile?.location?.city, 60) || "Kathmandu";
+  const displayBio =
+    cleanText(profile?.bio, 500) ||
+    "Namaste! Welcome to my matrimonial profile. Looking forward to connecting with someone who values family, culture, and mutual growth.";
+
+  const displayRashi = cleanText(profile?.rashi, 40) || "Tula (Libra)";
+  const displayGotra = cleanText(profile?.gotra, 40) || "Kashyap";
+  const displayReligion = cleanText(profile?.religion, 40) || "Hinduism";
+  const displayCaste = cleanText(profile?.caste, 40) || "Brahmin";
+
+  const displayEducation =
+    cleanText(profile?.education, 60) || "Master's Degree";
+  const displayHeight = cleanText(profile?.height, 30) || "5 ft 6 in";
+  const displayDiet = cleanText(profile?.diet, 30) || "Vegetarian";
+
+  const displayFamilyType =
+    cleanText(profile?.familyType, 40) || "Nuclear Family";
+  const displayCountry = cleanText(profile?.location?.country, 40) || "Nepal";
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
-      {/* Top Navbar */}
       <View style={styles.topNav}>
         <Text style={styles.navTitle}>Matrimonial Biodata</Text>
+
         <View style={{ flexDirection: "row", gap: 10 }}>
           <TouchableOpacity
             style={styles.navIconBtn}
             onPress={() => navigation.navigate("Settings")}
+            accessibilityLabel="Open settings"
           >
-            <Ionicons name="settings-outline" size={20} color={colors.heading} />
+            <Ionicons
+              name="settings-outline"
+              size={20}
+              color={colors.heading}
+            />
           </TouchableOpacity>
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
-        {/* Profile Hero Card */}
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.heroCard, cardShadow]}>
-          <Image source={{ uri: primaryPhoto }} style={styles.heroImage} />
+          <RemoteImage
+            source={primaryPhotoUri ? { uri: primaryPhotoUri } : DEFAULT_AVATAR}
+            style={styles.heroImage}
+            resizeMode="cover"
+            recyclingKey="profile-hero"
+          />
+
           <LinearGradient
             colors={["transparent", "rgba(15, 23, 42, 0.85)"]}
             style={styles.heroGradient}
           >
             <View style={styles.heroNameRow}>
-              <Text style={styles.heroName}>
-                {profile.name || "MayaMilan Member"}
+              <Text style={styles.heroName} numberOfLines={1}>
+                {displayName}
               </Text>
               <Ionicons name="checkmark-circle" size={22} color="#38bdf8" />
             </View>
-            <Text style={styles.heroSub}>
-              {profile.occupation || "Professional"} • {profile.location?.city || "Kathmandu"}
+
+            <Text style={styles.heroSub} numberOfLines={1}>
+              {displayOccupation} • {displayCity}
             </Text>
           </LinearGradient>
         </View>
 
-        {/* Quick Action Button */}
         <TouchableOpacity
           style={styles.editProfileBtn}
           onPress={() => navigation.navigate("EditProfile")}
+          accessibilityLabel="Edit matrimonial biodata"
         >
           <Ionicons name="pencil" size={18} color="#ffffff" />
-          <Text style={styles.editProfileBtnText}>Edit Matrimonial Biodata</Text>
+          <Text style={styles.editProfileBtnText}>
+            Edit Matrimonial Biodata
+          </Text>
         </TouchableOpacity>
 
-        {/* Section 1: About Me & Bio */}
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>About Me</Text>
-          <Text style={styles.bioText}>
-            {profile.bio ||
-              "Namaste! Welcome to my matrimonial profile. Looking forward to connecting with someone who values family, culture, and mutual growth."}
-          </Text>
+          <Text style={styles.bioText}>{displayBio}</Text>
         </View>
 
-        {/* Section 2: Astrology & Horoscope (Kundali) */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeaderRow}>
             <Ionicons name="moon" size={18} color={brand.to} />
-            <Text style={styles.sectionTitle}>Horoscope &amp; Astrological Details</Text>
+            <Text style={styles.sectionTitle}>
+              Horoscope & Astrological Details
+            </Text>
           </View>
+
           <View style={styles.gridDetails}>
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Rashi (Zodiac)</Text>
-              <Text style={styles.itemValue}>{profile.rashi || "Tula (Libra)"}</Text>
+              <Text style={styles.itemValue}>{displayRashi}</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Gotra</Text>
-              <Text style={styles.itemValue}>{profile.gotra || "Kashyap"}</Text>
+              <Text style={styles.itemValue}>{displayGotra}</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Religion</Text>
-              <Text style={styles.itemValue}>{profile.religion || "Hinduism"}</Text>
+              <Text style={styles.itemValue}>{displayReligion}</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Caste / Community</Text>
-              <Text style={styles.itemValue}>{profile.caste || "Brahmin"}</Text>
+              <Text style={styles.itemValue}>{displayCaste}</Text>
             </View>
           </View>
         </View>
 
-        {/* Section 3: Education & Career */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeaderRow}>
             <Ionicons name="school" size={18} color={brand.to} />
-            <Text style={styles.sectionTitle}>Education &amp; Career</Text>
+            <Text style={styles.sectionTitle}>Education & Career</Text>
           </View>
+
           <View style={styles.gridDetails}>
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Highest Degree</Text>
-              <Text style={styles.itemValue}>{profile.education || "Master's Degree"}</Text>
+              <Text style={styles.itemValue}>{displayEducation}</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Occupation</Text>
-              <Text style={styles.itemValue}>{profile.occupation || "Software Engineer"}</Text>
+              <Text style={styles.itemValue}>{displayOccupation}</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Height</Text>
-              <Text style={styles.itemValue}>{profile.height || "5 ft 6 in"}</Text>
+              <Text style={styles.itemValue}>{displayHeight}</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Diet</Text>
-              <Text style={styles.itemValue}>{profile.diet || "Vegetarian"}</Text>
+              <Text style={styles.itemValue}>{displayDiet}</Text>
             </View>
           </View>
         </View>
 
-        {/* Section 4: Family Background */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeaderRow}>
             <Ionicons name="people" size={18} color={brand.to} />
             <Text style={styles.sectionTitle}>Family Background</Text>
           </View>
+
           <View style={styles.gridDetails}>
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Family Type</Text>
-              <Text style={styles.itemValue}>{profile.familyType || "Nuclear Family"}</Text>
+              <Text style={styles.itemValue}>{displayFamilyType}</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Family Values</Text>
-              <Text style={styles.itemValue}>Traditional &amp; Progressive</Text>
+              <Text style={styles.itemValue}>Traditional & Progressive</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Origin City</Text>
-              <Text style={styles.itemValue}>{profile.location?.city || "Kathmandu"}</Text>
+              <Text style={styles.itemValue}>{displayCity}</Text>
             </View>
+
             <View style={styles.gridItem}>
               <Text style={styles.itemLabel}>Country</Text>
-              <Text style={styles.itemValue}>{profile.location?.country || "Nepal"}</Text>
+              <Text style={styles.itemValue}>{displayCountry}</Text>
             </View>
           </View>
         </View>
 
-        {/* Log Out Button */}
-        <TouchableOpacity style={styles.logoutBtn} onPress={logout}>
+        <TouchableOpacity
+          style={styles.logoutBtn}
+          onPress={logout}
+          accessibilityLabel="Sign out"
+        >
           <Ionicons name="log-out-outline" size={18} color={colors.danger} />
           <Text style={styles.logoutText}>Sign Out from MayaMilan</Text>
         </TouchableOpacity>
@@ -242,6 +322,7 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: "800",
     color: "#ffffff",
+    flex: 1,
   },
   heroSub: {
     fontSize: 14,
@@ -281,7 +362,7 @@ const styles = StyleSheet.create({
     color: colors.heading,
   },
   bioText: {
-    fontSize: 14,
+    fontSize: 14.5,
     lineHeight: 21,
     color: colors.label,
   },

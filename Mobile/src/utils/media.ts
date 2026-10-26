@@ -3,14 +3,16 @@
 // THE attacker-prevention gate for every remote media URL + the ObjectId rule.
 //
 // isSafeMediaUrl():
-//  - keeps the old strict behavior: only accepts already-absolute safe URLs
-//  - used by existing components that pass a string directly into Image.uri
+//  - only accepts already-absolute safe URLs
 //
 // resolveSafeMediaUrl():
 //  - accepts string OR { url } OR { secure_url } OR { path }
 //  - resolves relative URLs like "/images/logo.png" against trusted origins
 //  - returns an absolute URL only if the final host is trusted
-//  - prevents mobile blank images caused by web-only relative URL resolution
+//
+// normalizeMediaUrl():
+//  - makes Cloudinary delivery iOS-safe by stripping ICC profile
+//  - only touches trusted Cloudinary URLs
 //
 // SECURITY:
 //  - never allows wildcard hosts
@@ -20,7 +22,7 @@
 
 import {
   MEDIA_HOSTS,
-  MEDIA_ORIGINS,
+  RELATIVE_ORIGINS,
   OBJECTID_RE,
 } from "../constants/mediaHosts";
 import { URL_MAX } from "../constants/limits";
@@ -108,10 +110,11 @@ export function resolveSafeMediaUrl(raw: unknown): string | null {
   }
 
   // Relative URL: /images/logo.png or images/logo.png
+  // Resolve ONLY against origins that actually serve static assets.
   if (looksLikeRelativePath(s)) {
     const path = s.startsWith("/") ? s : `/${s}`;
 
-    for (const origin of MEDIA_ORIGINS) {
+    for (const origin of RELATIVE_ORIGINS) {
       const base = origin.replace(/\/+$/, "");
       const candidate = `${base}${path}`;
 
@@ -131,4 +134,36 @@ export function isSafeMediaUrl(u: unknown): u is string {
 
 export function isObjectId(v: unknown): v is string {
   return typeof v === "string" && OBJECTID_RE.test(v);
+}
+
+// Normalize Cloudinary delivery so iOS decodes reliably.
+// - strips embedded ICC color profile, a known cause of blank RN <Image> on PNGs
+//   that browsers render fine
+// - preserves format/transparency
+// - only touches our trusted Cloudinary host; never rewrites an untrusted URL
+export function normalizeMediaUrl(url: string | null): string | null {
+  if (!url) return null;
+
+  try {
+    const u = new URL(url);
+    const h = u.hostname.toLowerCase();
+
+    if (h === "res.cloudinary.com" || h.endsWith(".cloudinary.com")) {
+      if (
+        u.pathname.includes("/image/upload/") &&
+        !u.pathname.includes("fl_strip_icc")
+      ) {
+        u.pathname = u.pathname.replace(
+          "/image/upload/",
+          "/image/upload/fl_strip_icc/"
+        );
+      }
+
+      return u.toString();
+    }
+  } catch {
+    return url;
+  }
+
+  return url;
 }

@@ -1,21 +1,31 @@
 // src/components/discovery/ProfileCard.tsx
-// Extracted from DiscoverScreen's inline swipe card. The candidate photo is the ONLY
-// attacker-controlled remote string this screen renders, so it is gated here at the single
-// choke point: https + host-allowlist (constants/mediaHosts.ts, unsplash EXCLUDED) or the
-// bundled avatar. Data flow / handlers live in the screen; this component is presentational.
+//
+// Extracted from DiscoverScreen's inline swipe card.
+// The candidate photo is the ONLY attacker-controlled remote string this screen renders,
+// so it is gated here at the single choke point:
+// https + host-allowlist + Cloudinary iOS normalization, or bundled avatar.
+//
+// SECURITY:
+// - no raw URI
+// - no unsplash
+// - no off-allowlist host
+// - no blank attacker-sized image box
+
 import React from "react";
 import {
   View,
   Text,
-  Image,
   TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+
+import RemoteImage from "../common/RemoteImage";
+
 import { colors, brand, radius, cardShadow } from "../../theme";
-import { isSafeMediaUrl } from "../../utils/media";
+import { isSafeMediaUrl, normalizeMediaUrl } from "../../utils/media";
 import type { CandidateUser } from "../../api/discovery";
 
 // depth-2 (src/components/discovery/) => 3 hops to Mobile/assets
@@ -29,26 +39,34 @@ interface Props {
   onViewProfile: () => void;
   onPass: () => void;
   onLike: () => void;
-  likeIcon: string; // resolved by the screen's getLikeButtonConfig (cast once below)
+  likeIcon: string;
   likeColor: string;
   likeSize: number;
   isProcessingLike: boolean;
 }
 
-// SECURITY: was `source={{ uri: <raw url> }}`. Now the final URL must pass isSafeMediaUrl
-// (https + allowlist) or we fall back to the bundled avatar. Preserves the original
-// photos[photoIndex] || photos[0] preference chain; a malicious profile can no longer steer
-// the card to fetch an off-allowlist / cleartext host (the casino-PWA vector).
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g;
+
+const cleanText = (v: unknown, max = 80): string =>
+  typeof v === "string"
+    ? v.replace(CONTROL_CHARS_RE, "").trim().slice(0, max)
+    : "";
+
 function cardSource(
   user: CandidateUser,
   photoIndex: number
 ): { uri: string } | number {
   const photos = (user as any)?.photos;
+
   const url =
     (Array.isArray(photos) && photos[photoIndex]?.url) ||
     photos?.[0]?.url ||
     null;
-  return isSafeMediaUrl(url) ? { uri: url as string } : DEFAULT_AVATAR;
+
+  const safe = isSafeMediaUrl(url) ? url : null;
+  const normalized = safe ? normalizeMediaUrl(safe) : null;
+
+  return normalized ? { uri: normalized } : DEFAULT_AVATAR;
 }
 
 export default function ProfileCard({
@@ -67,13 +85,31 @@ export default function ProfileCard({
   const photoCount = Array.isArray((user as any).photos)
     ? (user as any).photos.length
     : 0;
+
   const src = cardSource(user, photoIndex);
+
+  const name = cleanText((user as any).name, 60) || "Member";
+  const city = cleanText((user as any).location?.city, 60) || "Nepal";
+  const occupation = cleanText((user as any).occupation, 60) || "Professional";
+  const caste = cleanText((user as any).caste, 40);
+  const rashi = cleanText((user as any).rashi, 40);
+  const gotra = cleanText((user as any).gotra, 40);
+  const matchScore = Number((user as any).matchScore);
+  const safeMatchScore =
+    Number.isFinite(matchScore) && matchScore >= 0 && matchScore <= 100
+      ? Math.floor(matchScore)
+      : null;
 
   return (
     <View style={st.cardContainer}>
       <View style={st.card}>
         <View style={st.imageWrapper}>
-          <Image source={src as any} style={st.cardImage} resizeMode="cover" />
+          <RemoteImage
+            source={src as any}
+            style={st.cardImage}
+            resizeMode="cover"
+            recyclingKey={`discover-${name}-${photoIndex}`}
+          />
 
           {photoCount > 1 && (
             <View style={st.photoIndicators}>
@@ -110,12 +146,10 @@ export default function ProfileCard({
             </View>
           )}
 
-          {(user as any).matchScore && (
+          {safeMatchScore !== null && (
             <View style={st.matchBadge}>
               <Ionicons name="sparkles" size={12} color={brand.from} />
-              <Text style={st.matchBadgeText}>
-                {(user as any).matchScore}% Match
-              </Text>
+              <Text style={st.matchBadgeText}>{safeMatchScore}% Match</Text>
             </View>
           )}
 
@@ -126,7 +160,7 @@ export default function ProfileCard({
 
           <View style={st.infoOverlay}>
             <View style={st.nameRow}>
-              <Text style={st.candidateName}>{(user as any).name}</Text>
+              <Text style={st.candidateName}>{name}</Text>
               {(user as any).isVerified && (
                 <Ionicons
                   name="checkmark-circle"
@@ -136,23 +170,24 @@ export default function ProfileCard({
                 />
               )}
             </View>
+
             <View style={st.locationRow}>
               <Ionicons name="location-sharp" size={14} color={colors.white} />
-              <Text style={st.locationText}>
-                {(user as any).location?.city || "Nepal"}
-              </Text>
+              <Text style={st.locationText}>{city}</Text>
               <Text style={st.bullet}>•</Text>
               <Text style={st.occupationText} numberOfLines={1}>
-                {(user as any).occupation || "Professional"}
+                {occupation}
               </Text>
             </View>
+
             <View style={st.tagStrip}>
-              {(user as any).caste && (
+              {!!caste && (
                 <View style={st.badge}>
-                  <Text style={st.badgeText}>{(user as any).caste}</Text>
+                  <Text style={st.badgeText}>{caste}</Text>
                 </View>
               )}
-              {(user as any).rashi && (
+
+              {!!rashi && (
                 <View
                   style={[
                     st.badge,
@@ -160,11 +195,12 @@ export default function ProfileCard({
                   ]}
                 >
                   <Text style={[st.badgeText, { color: "#f472b6" }]}>
-                    {(user as any).rashi}
+                    {rashi}
                   </Text>
                 </View>
               )}
-              {(user as any).gotra && (
+
+              {!!gotra && (
                 <View
                   style={[
                     st.badge,
@@ -172,7 +208,7 @@ export default function ProfileCard({
                   ]}
                 >
                   <Text style={[st.badgeText, { color: "#fbbf24" }]}>
-                    {(user as any).gotra}
+                    {gotra}
                   </Text>
                 </View>
               )}
@@ -203,6 +239,7 @@ export default function ProfileCard({
           >
             <Ionicons name="close" size={26} color={colors.danger} />
           </TouchableOpacity>
+
           <TouchableOpacity
             style={[st.actionBtn, st.profileBtn]}
             onPress={onViewProfile}
@@ -211,6 +248,7 @@ export default function ProfileCard({
           >
             <Ionicons name="person" size={24} color={colors.link} />
           </TouchableOpacity>
+
           <TouchableOpacity
             style={[
               st.actionBtn,
@@ -219,10 +257,7 @@ export default function ProfileCard({
                 height: 56,
                 backgroundColor: colors.card,
                 borderWidth: 1,
-                borderColor:
-                  /* like state */ likeColor === "#ef4444"
-                    ? "#ef4444"
-                    : brand.from,
+                borderColor: likeColor === "#ef4444" ? "#ef4444" : brand.from,
                 borderRadius: 999,
                 alignItems: "center",
                 justifyContent: "center",
@@ -251,7 +286,6 @@ export default function ProfileCard({
   );
 }
 
-// styles relocated VERBATIM from DiscoverScreen (no value edits) so render is identical
 const st = StyleSheet.create({
   cardContainer: {
     flex: 1,

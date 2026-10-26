@@ -12,8 +12,14 @@ import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import { useAlert } from "../context/AlertContext";
 import Loader from "../components/Loader.jsx";
 import SEO from "../components/SEO";
-import { cardImg } from "../utils/cloudinary";
-import { DEFAULT_AVATAR, onAvatarError } from "../utils/avatarFallback";
+import SafeImage from "../components/SafeImage.jsx";
+import {
+  safeCardImg,
+  safeMediaUrl,
+  isValidObjectId,
+  sanitizeText,
+  sanitizeMultilineText,
+} from "../utils/mediaSecurity";
 
 function UserProfile() {
   const { userId } = useParams();
@@ -52,47 +58,67 @@ function UserProfile() {
     }
   }, [navigate]);
 
-  // ✅ FETCH USER PROFILE + BLOCK STATUS
   useEffect(() => {
     let cancelled = false;
 
     const fetchProfile = async () => {
+      if (!safeUserId) {
+        setError("User not found");
+        setLoading(false);
+        return;
+      }
+
       try {
         setLoading(true);
         setError("");
 
-        const data = await getUserById(userId);
+        const data = await getUserById(safeUserId);
         if (cancelled) return;
 
-        if (data.success) {
-          setProfile(data.user);
-          try {
-            const bs = await getBlockStatus(userId);
-            if (!cancelled)
-              setBlockStatus({
-                iBlocked: bs.iBlocked,
-                blockedMe: bs.blockedMe,
-              });
-          } catch {}
-        } else {
-          setError(data.message || "User not found");
-          toast.error(data.message || "User not found", "Error", 4000);
+        if (!data?.success || !data?.user) {
+          setError("User not found");
+          return;
         }
+
+        // PRIVACY: do not reveal that this user blocked me.
+        // Treat blockedMe as not-found on the client.
+        let bs = { iBlocked: false, blockedMe: false };
+
+        try {
+          const status = await getBlockStatus(safeUserId);
+          bs = {
+            iBlocked: Boolean(status?.iBlocked),
+            blockedMe: Boolean(status?.blockedMe),
+          };
+        } catch {}
+
+        if (cancelled) return;
+
+        if (bs.blockedMe) {
+          setError("User not found");
+          setProfile(null);
+          return;
+        }
+
+        setProfile(data.user);
+        setBlockStatus(bs);
       } catch (err) {
         if (cancelled) return;
-        const msg = err.response?.data?.message || "Unable to load profile";
-        setError(msg);
-        toast.error(msg, "Error", 4000);
+
+        // Generic error avoids leaking internal state.
+        setError("User not found");
+        setProfile(null);
       } finally {
         if (!cancelled) setLoading(false);
       }
     };
 
     fetchProfile();
+
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [safeUserId]);
 
   // ✅ Focus trap for report modal
   useEffect(() => {
@@ -175,7 +201,14 @@ function UserProfile() {
     }
     try {
       setReporting(true);
-      const res = await reportUser(profile._id, reportMessage);
+      const cleanReport = sanitizeMultilineText(reportMessage, 500);
+
+      if (cleanReport.length < 10) {
+        toast.warning("Please write a longer reason for reporting");
+        return;
+      }
+
+      const res = await reportUser(profile._id, cleanReport);
       toast.success(
         res.message || "Report submitted successfully 🚩",
         "Thank you",
@@ -254,6 +287,8 @@ function UserProfile() {
     return location;
   };
 
+  const { userId: rawUserId } = useParams();
+  const safeUserId = isValidObjectId(rawUserId) ? String(rawUserId) : null;
   // ═══════════════════════════════════════
   // LOADING STATE
   // ═══════════════════════════════════════
@@ -306,14 +341,16 @@ function UserProfile() {
   return (
     <>
       <SEO
-        title={`${profile.name}${age ? `, ${age}` : ""} — Maya Milan`}
+        title={`${sanitizeText(profile.name, 60)}${
+          age ? `, ${age}` : ""
+        } — Maya Milan`}
         description={
           profile.bio
-            ? profile.bio.slice(0, 160)
-            : `View ${profile.name}'s profile on Maya Milan.`
+            ? sanitizeText(profile.bio, 160)
+            : `View ${sanitizeText(profile.name, 60)}'s profile on Maya Milan.`
         }
-        path={`/users/${profile._id}`}
-        image={photo || undefined}
+        path={`/users/${encodeURIComponent(String(profile._id))}`}
+        image={safeMediaUrl(photo) || undefined}
         noIndex
       />
 
@@ -323,21 +360,24 @@ function UserProfile() {
           <div className="col-md-5">
             <div className="card border-0 shadow-sm overflow-hidden position-relative">
               {photo ? (
-                <img
-                  src={cardImg(photo)}
-                  alt={`${profile.name}'s profile photo`}
+                <SafeImage
+                  src={safeCardImg(photo)}
+                  alt={`${sanitizeText(profile.name, 60)}'s profile photo`}
                   className="w-100 user-profile-main-photo"
                   onClick={() => setLightboxIndex(primaryIndex)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
-                    /* ... */
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setLightboxIndex(primaryIndex);
+                    }
                   }}
                   loading="eager"
-                  onError={onAvatarError}
+                  style={{ objectFit: "cover" }}
                 />
               ) : (
-                <img
+                <SafeImage
                   src={DEFAULT_AVATAR}
                   alt={`${profile.name} — no photo`}
                   className="w-100 user-profile-main-photo"
@@ -456,15 +496,6 @@ function UserProfile() {
                     You have blocked this user.
                   </div>
                 )}
-                {blockStatus.blockedMe && (
-                  <div
-                    className="alert alert-secondary mt-3 mb-2 py-2"
-                    role="status"
-                  >
-                    <i className="bi bi-eye-slash me-2" aria-hidden="true"></i>
-                    This user has blocked you.
-                  </div>
-                )}
 
                 {/* Action Buttons */}
                 <div className="d-flex gap-2 flex-wrap">
@@ -493,9 +524,11 @@ function UserProfile() {
 
                   {profile.isMatched && !isBlocked && (
                     <Link
-                      to={`/messages?user=${profile._id}`}
+                      to={`/messages?user=${encodeURIComponent(
+                        String(profile._id)
+                      )}`}
                       className="btn btn-success flex-fill"
-                      aria-label={`Message ${profile.name}`}
+                      aria-label={`Message ${sanitizeText(profile.name, 60)}`}
                     >
                       <i
                         className="bi bi-chat-heart me-2"
@@ -561,18 +594,23 @@ function UserProfile() {
                   <div className="row g-2">
                     {profile.photos.map((p, index) => (
                       <div key={p._id || index} className="col-4">
-                        <img
-                          src={cardImg(p?.url || p?.secure_url)}
-                          alt={`${profile.name}'s photo ${index + 1}`}
+                        <SafeImage
+                          src={safeCardImg(p?.url || p?.secure_url)}
+                          alt={`${sanitizeText(profile.name, 60)}'s photo ${
+                            index + 1
+                          }`}
                           className="w-100 rounded user-profile-thumb"
                           onClick={() => setLightboxIndex(index)}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
-                            /* ... */
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setLightboxIndex(index);
+                            }
                           }}
                           loading="lazy"
-                          onError={onAvatarError}
+                          style={{ objectFit: "cover" }}
                         />
                       </div>
                     ))}

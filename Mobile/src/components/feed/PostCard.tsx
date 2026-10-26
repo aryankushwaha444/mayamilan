@@ -1,11 +1,16 @@
 // src/components/feed/PostCard.tsx
 import React, { useMemo, useState } from "react";
-import { View, Text, Image, TouchableOpacity, StyleSheet } from "react-native";
+import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { Image } from "expo-image";
 
 import { colors, radius, cardShadow } from "../../theme";
 import { NormalizedPost, authorAvatar } from "./types";
-import { isObjectId, resolveSafeMediaUrl } from "../../utils/media";
+import {
+  isObjectId,
+  resolveSafeMediaUrl,
+  normalizeMediaUrl,
+} from "../../utils/media";
 
 interface Props {
   post: NormalizedPost;
@@ -15,9 +20,9 @@ interface Props {
   onShare: (postId: string) => void;
 }
 
-type SafeImage = {
-  uri: string;
-};
+type SafeImage = { uri: string };
+
+const DEV = typeof __DEV__ !== "undefined" && __DEV__;
 
 export default function PostCard({
   post,
@@ -30,18 +35,17 @@ export default function PostCard({
     const list = Array.isArray((post as any).images)
       ? (post as any).images
       : [];
-
     const out: SafeImage[] = [];
 
     for (const item of list) {
-      const safe = resolveSafeMediaUrl(item);
+      const gated = resolveSafeMediaUrl(item); // security gate
+      const safe = normalizeMediaUrl(gated); // iOS-decodable delivery
 
-      if (safe) {
-        out.push({ uri: safe });
-      } else if (typeof __DEV__ !== "undefined" && __DEV__) {
-        // Helps identify whether the problem is "blocked by gate" vs "failed to load".
-        console.warn("[PostCard] image blocked by media gate:", item);
+      if (DEV) {
+        console.log("[PostCard] raw=", JSON.stringify(item), "resolved=", safe);
       }
+
+      if (safe) out.push({ uri: safe });
     }
 
     return out;
@@ -57,6 +61,17 @@ export default function PostCard({
   const authorId = post.author?._id;
   const canOpenAuthor = typeof authorId === "string" && isObjectId(authorId);
 
+  const avatarSource = useMemo(() => {
+    const a = authorAvatar(post.author) as any;
+
+    if (a && typeof a.uri === "string") {
+      const n = normalizeMediaUrl(a.uri);
+      return n ? { uri: n } : a;
+    }
+
+    return a; // bundled DEFAULT_AVATAR require()
+  }, [post.author]);
+
   return (
     <View style={st.card}>
       <View style={st.authorRow}>
@@ -64,7 +79,12 @@ export default function PostCard({
           onPress={() => canOpenAuthor && onAuthorPress(String(authorId))}
           disabled={!canOpenAuthor}
         >
-          <Image source={authorAvatar(post.author)} style={st.avatar} />
+          <Image
+            source={avatarSource}
+            style={st.avatar}
+            contentFit="cover"
+            transition={120}
+          />
         </TouchableOpacity>
 
         <View style={{ flex: 1 }}>
@@ -82,14 +102,13 @@ export default function PostCard({
           {visibleImages.slice(0, 4).map((src, i) => (
             <Image
               key={`${i}-${src.uri}`}
-              source={src}
+              source={{ uri: src.uri }}
               style={[st.img, visibleImages.length === 1 ? st.imgSingle : null]}
-              resizeMode="cover"
+              contentFit="cover"
+              transition={150}
+              recyclingKey={`${post._id}-${i}`}
               onError={() => {
-                if (typeof __DEV__ !== "undefined" && __DEV__) {
-                  console.warn("[PostCard] image failed to load:", src.uri);
-                }
-
+                if (DEV) console.warn("[PostCard] image failed:", src.uri);
                 setFailed((f) => ({ ...f, [src.uri]: true }));
               }}
             />

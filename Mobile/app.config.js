@@ -95,6 +95,10 @@ export default {
 
       "@react-native-community/datetimepicker",
 
+      // Required for PostCard feed images.
+      // Fixes: Cannot find native module 'ExpoImage'
+      "expo-image",
+
       [
         "expo-splash-screen",
         {

@@ -1,171 +1,217 @@
 // src/components/call/InCallOverlay.tsx
-// Presentational call chrome (the mock's topHeader + bottomControls), extracted verbatim in
-// look/feel. Handler-AGNOSTIC: onEnd/onMute/onToggleVideo/onSpeaker are passed in, so the SAME
-// overlay drives the working mock today (onEnd = goBack) AND the real teardown next turn
-// (onEnd = socket call:end + incall-manager.stop + expo-audio reset) with no edit here.
-// avatarSource is the screen's pre-gated safeAvatarSource output; no uri built in this file.
-import React from "react";
-import { View, Text, TouchableOpacity, Image, StyleSheet } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { brand, colors } from "../../theme";
+//
+// Safe in-call controls overlay.
+// SECURITY / RN RULE:
+// Every rendered string is wrapped inside <Text>.
 
-export type CallStatus =
-  | "connecting"
-  | "ringing"
-  | "connected"
-  | "ended"
-  | "failed"
-  | "no-answer"
-  | "declined"
-  | "busy";
+import React from "react";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  Image,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+
+import { colors } from "../../theme";
+import {
+  callStatusLabel,
+  type CallUiStatus,
+} from "../../utils/callSecurity";
 
 interface Props {
-  status: CallStatus;
+  status: CallUiStatus | string;
   seconds: number;
   isMuted: boolean;
   isSpeaker: boolean;
   videoOff: boolean;
   isVideo: boolean;
   name: string;
-  avatarSource: { uri: string } | number;
+  avatarSource: any;
   onMute: () => void;
   onToggleVideo: () => void;
   onSpeaker: () => void;
   onEnd: () => void;
 }
 
-const fmt = (t: number) => {
-  const m = Math.floor(t / 60),
-    s = t % 60;
+const formatSeconds = (total: number): string => {
+  const safe = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0;
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+
   return `${m < 10 ? "0" : ""}${m}:${s < 10 ? "0" : ""}${s}`;
 };
-const statusText = (st: CallStatus, isVideo: boolean, seconds: number) => {
-  if (st === "connected")
-    return `${isVideo ? "HD Video Call" : "Voice Call"} • ${fmt(seconds)}`;
-  if (st === "ringing" || st === "connecting") return "Connecting…";
-  if (st === "busy") return "Line busy";
-  if (st === "no-answer") return "No answer";
-  if (st === "declined") return "Declined";
-  if (st === "failed") return "Call failed";
-  return "Securing call…";
-};
 
-export default function InCallOverlay(p: Props) {
-  const insets = useSafeAreaInsets();
+export default function InCallOverlay({
+  status,
+  seconds,
+  isMuted,
+  isSpeaker,
+  videoOff,
+  isVideo,
+  name,
+  avatarSource,
+  onMute,
+  onToggleVideo,
+  onSpeaker,
+  onEnd,
+}: Props) {
+  const label = callStatusLabel(status as CallUiStatus, {
+    isVideo,
+    seconds,
+  });
+
+  const showTimer = status === "connected";
+
   return (
-    <>
-      <View style={[st.top, { paddingTop: insets.top + 20 }]}>
-        <View style={st.avatarBorder}>
-          <Image source={p.avatarSource as any} style={st.avatar} />
-        </View>
+    <View style={st.wrap}>
+      <View style={st.header}>
+        <Image source={avatarSource} style={st.avatar} />
+
         <Text style={st.name} numberOfLines={1}>
-          {p.name}
+          {name}
         </Text>
-        <Text style={st.state} numberOfLines={2}>
-          {statusText(p.status, p.isVideo, p.seconds)}
+
+        <Text style={st.label} numberOfLines={2}>
+          {label}
         </Text>
+
+        {showTimer ? (
+          <Text style={st.timer}>{formatSeconds(seconds)}</Text>
+        ) : null}
       </View>
 
-      <View style={[st.bottom, { paddingBottom: insets.bottom + 30 }]}>
-        <TouchableOpacity
-          style={[st.btn, p.isMuted && st.btnOn]}
-          onPress={p.onMute}
-          accessibilityLabel={p.isMuted ? "Unmute" : "Mute"}
-        >
-          <Ionicons
-            name={p.isMuted ? "mic-off" : "mic"}
-            size={24}
-            color={p.isMuted ? "#ef4444" : "#ffffff"}
-          />
-        </TouchableOpacity>
-        {p.isVideo && (
+      <View style={st.controls}>
+        {isVideo ? (
           <TouchableOpacity
-            style={[st.btn, p.videoOff && st.btnOn]}
-            onPress={p.onToggleVideo}
-            accessibilityLabel={
-              p.videoOff ? "Turn camera on" : "Turn camera off"
-            }
+            style={[st.ctrl, videoOff && st.ctrlActive]}
+            onPress={onToggleVideo}
+            accessibilityLabel="Toggle camera"
           >
             <Ionicons
-              name={p.videoOff ? "videocam-off" : "videocam"}
+              name={videoOff ? "videocam-off" : "videocam"}
               size={24}
-              color={p.videoOff ? "#ef4444" : "#ffffff"}
+              color="#fff"
             />
+            <Text style={st.ctrlText}>
+              {videoOff ? "Camera off" : "Camera"}
+            </Text>
           </TouchableOpacity>
-        )}
+        ) : null}
+
         <TouchableOpacity
-          style={[st.btn, p.isSpeaker && st.btnOn]}
-          onPress={p.onSpeaker}
-          accessibilityLabel={p.isSpeaker ? "Speaker off" : "Speaker on"}
+          style={[st.ctrl, isMuted && st.ctrlActive]}
+          onPress={onMute}
+          accessibilityLabel="Toggle mute"
         >
           <Ionicons
-            name={p.isSpeaker ? "volume-high" : "volume-mute"}
+            name={isMuted ? "mic-off" : "mic"}
             size={24}
-            color={p.isSpeaker ? brand.from : "#ffffff"}
+            color="#fff"
           />
+          <Text style={st.ctrlText}>{isMuted ? "Unmute" : "Mute"}</Text>
         </TouchableOpacity>
+
         <TouchableOpacity
-          style={[st.btn, st.end]}
-          onPress={p.onEnd}
-          accessibilityLabel="End Call"
+          style={[st.ctrl, isSpeaker && st.ctrlActive]}
+          onPress={onSpeaker}
+          accessibilityLabel="Toggle speaker"
+        >
+          <Ionicons
+            name={isSpeaker ? "volume-high" : "volume-medium"}
+            size={24}
+            color="#fff"
+          />
+          <Text style={st.ctrlText}>
+            {isSpeaker ? "Speaker" : "Earpiece"}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[st.ctrl, st.endBtn]}
+          onPress={onEnd}
+          accessibilityLabel="End call"
         >
           <Ionicons
             name="call"
-            size={28}
-            color="#ffffff"
+            size={24}
+            color="#fff"
             style={{ transform: [{ rotate: "135deg" }] }}
           />
+          <Text style={st.ctrlText}>End</Text>
         </TouchableOpacity>
       </View>
-    </>
+    </View>
   );
 }
 
 const st = StyleSheet.create({
-  top: { alignItems: "center", zIndex: 10, paddingHorizontal: 20 },
-  avatarBorder: {
-    width: 90,
-    height: 90,
-    borderRadius: 45,
-    borderWidth: 3,
-    borderColor: "rgba(255,255,255,0.4)",
-    padding: 3,
-    marginBottom: 14,
-  },
-  avatar: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 42,
-    backgroundColor: "#1e293b",
-  },
-  name: { fontSize: 26, fontWeight: "800", color: "#ffffff", maxWidth: "90%" },
-  state: {
-    fontSize: 14,
-    color: "#cbd5e1",
-    marginTop: 6,
-    fontWeight: "500",
-    textAlign: "center",
-  },
-  bottom: {
+  wrap: {
     position: "absolute",
-    bottom: 0,
     left: 0,
     right: 0,
+    bottom: 0,
+    paddingTop: 18,
+    paddingBottom: 34,
+    paddingHorizontal: 18,
+    backgroundColor: "rgba(15, 23, 42, 0.88)",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+  },
+  header: {
+    alignItems: "center",
+    marginBottom: 18,
+  },
+  avatar: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: "#1e293b",
+    marginBottom: 10,
+  },
+  name: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: "#fff",
+    maxWidth: "90%",
+  },
+  label: {
+    marginTop: 4,
+    fontSize: 13,
+    color: "#cbd5e1",
+    textAlign: "center",
+    maxWidth: "90%",
+  },
+  timer: {
+    marginTop: 6,
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#a78bfa",
+  },
+  controls: {
     flexDirection: "row",
-    justifyContent: "center",
+    justifyContent: "space-around",
     alignItems: "center",
-    gap: 20,
-    zIndex: 30,
   },
-  btn: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: "rgba(255,255,255,0.2)",
+  ctrl: {
+    minWidth: 64,
     alignItems: "center",
     justifyContent: "center",
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: "rgba(255,255,255,0.08)",
   },
-  btnOn: { backgroundColor: "rgba(255,255,255,0.9)" },
-  end: { backgroundColor: "#ef4444", width: 64, height: 64, borderRadius: 32 },
+  ctrlActive: {
+    backgroundColor: "rgba(124, 58, 237, 0.35)",
+  },
+  ctrlText: {
+    marginTop: 4,
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#e2e8f0",
+  },
+  endBtn: {
+    backgroundColor: "#ef4444",
+  },
 });
