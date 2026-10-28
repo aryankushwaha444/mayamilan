@@ -1,19 +1,14 @@
+// client/src/pages/Profile.jsx
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import PhotoLightbox from "../components/PhotoLightbox.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
+import SafeImage from "../components/SafeImage.jsx";
 import { useAlert } from "../context/AlertContext";
 import Loader from "../components/Loader.jsx";
 import SEO from "../components/SEO";
 import { compressProfilePhoto } from "../utils/imageCompressor";
-import SafeImage from "../components/SafeImage.jsx";
-import {
-  safeCardImg,
-  safeAvatarImg,
-  sanitizeText,
-  DEFAULT_AVATAR,
-} from "../utils/mediaSecurity";
 import api from "../utils/api";
 import {
   getMyProfile,
@@ -21,6 +16,12 @@ import {
   deleteProfilePhoto,
   setPrimaryPhoto,
 } from "../services/userService";
+import {
+  safeCardImg,
+  safeAvatarImg,
+  safeMediaUrl,
+  sanitizeText,
+} from "../utils/mediaSecurity";
 
 const MAX_PHOTOS = 6;
 const MAX_FILE_SIZE_MB = 10;
@@ -32,7 +33,6 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/webp",
   "image/gif",
 ]);
-
 const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp|gif)$/i;
 
 function Profile() {
@@ -53,7 +53,6 @@ function Profile() {
   const [photoToDelete, setPhotoToDelete] = useState(null);
   const [deletingPhoto, setDeletingPhoto] = useState(false);
 
-  // Delete account state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -61,7 +60,6 @@ function Profile() {
 
   const isOAuthUser = authUser?.oauthProvider === "google";
 
-  // ✅ Stable load function
   const loadProfile = useCallback(async () => {
     try {
       setLoading(true);
@@ -77,25 +75,20 @@ function Profile() {
     }
   }, [toast]);
 
-  // ✅ Correct dependency array
   useEffect(() => {
     loadProfile();
   }, [loadProfile]);
 
-  // ✅ Success message auto-clear with proper cleanup
   useEffect(() => {
     if (!success) return;
     const timer = setTimeout(() => setSuccess(""), 3000);
     return () => clearTimeout(timer);
   }, [success]);
 
-  // ✅ Focus trap + Escape key for delete account modal
   useEffect(() => {
     if (!showDeleteModal) return;
-
     const previousFocus = document.activeElement;
     setTimeout(() => deleteBtnRef.current?.focus(), 100);
-
     const handleKeyDown = (e) => {
       if (e.key === "Escape") {
         closeDeleteModal();
@@ -103,7 +96,7 @@ function Profile() {
       }
       if (e.key === "Tab" && deleteModalRef.current) {
         const focusable = deleteModalRef.current.querySelectorAll(
-          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
         );
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
@@ -116,10 +109,8 @@ function Profile() {
         }
       }
     };
-
     document.addEventListener("keydown", handleKeyDown);
     document.body.style.overflow = "hidden";
-
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = "";
@@ -127,14 +118,15 @@ function Profile() {
         previousFocus.focus();
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showDeleteModal]);
 
   const handleSelectPhoto = () => {
-    if (profile?.photos?.length >= MAX_PHOTOS) {
+    if ((profile?.photos?.length || 0) >= MAX_PHOTOS) {
       toast.warning(
         `Maximum ${MAX_PHOTOS} photos allowed`,
         "Limit Reached",
-        3000
+        3000,
       );
       return;
     }
@@ -145,6 +137,9 @@ function Profile() {
     const file = event.target.files?.[0];
     if (!file) return;
 
+    setError("");
+    setSuccess("");
+
     if (
       !ALLOWED_IMAGE_TYPES.has(file.type) ||
       !ALLOWED_IMAGE_EXT.test(file.name || "")
@@ -152,20 +147,17 @@ function Profile() {
       toast.warning(
         "Only JPG, PNG, WEBP, or GIF images are allowed",
         "Invalid File Type",
-        3000
+        3000,
       );
       event.target.value = "";
       return;
     }
 
-    setError("");
-    setSuccess("");
-
     if (file.size > MAX_FILE_SIZE) {
       toast.warning(
         `Image must be less than ${MAX_FILE_SIZE_MB}MB`,
         "File Too Large",
-        3000
+        3000,
       );
       event.target.value = "";
       return;
@@ -175,7 +167,6 @@ function Profile() {
       setUploading(true);
       const compressedFile = await compressProfilePhoto(file);
       const data = await uploadProfilePhoto(compressedFile);
-
       setProfile((prev) => ({ ...prev, photos: data.photos }));
       updateUser({ ...authUser, photos: data.photos });
     } catch (err) {
@@ -193,9 +184,7 @@ function Profile() {
       setDeletingPhoto(true);
       setError("");
       setSuccess("");
-
       const data = await deleteProfilePhoto(photoId);
-
       setProfile((prev) => ({ ...prev, photos: data.photos }));
       updateUser({ ...authUser, photos: data.photos });
       setSuccess("Photo deleted successfully");
@@ -213,9 +202,7 @@ function Profile() {
     try {
       setError("");
       setSuccess("");
-
       const data = await setPrimaryPhoto(photoId);
-
       setProfile((prev) => ({ ...prev, photos: data.photos }));
       updateUser({ ...authUser, photos: data.photos });
       setSuccess("Primary photo updated");
@@ -232,29 +219,24 @@ function Profile() {
       toast.error(
         "Please type DELETE to confirm",
         "Confirmation Required",
-        3000
+        3000,
       );
       return;
     }
-
     if (!isOAuthUser && !deletePassword) {
       toast.error("Please enter your password", "Password Required", 3000);
       return;
     }
-
     setDeleteLoading(true);
     try {
-      const response = await api.delete("/account", {
+      await api.delete("/account", {
         data: { password: isOAuthUser ? undefined : deletePassword },
       });
-
       localStorage.removeItem("accessToken");
       localStorage.removeItem("user");
-
       try {
         await logout();
       } catch {}
-
       setTimeout(() => {
         window.location.href = "/login";
       }, 1500);
@@ -271,9 +253,6 @@ function Profile() {
     setConfirmText("");
   };
 
-  // ═══════════════════════════════════════
-  // LOADING STATE
-  // ═══════════════════════════════════════
   if (loading) {
     return (
       <>
@@ -285,9 +264,6 @@ function Profile() {
     );
   }
 
-  // ═══════════════════════════════════════
-  // ERROR STATE
-  // ═══════════════════════════════════════
   if (!profile) {
     return (
       <>
@@ -318,8 +294,19 @@ function Profile() {
     );
   }
 
-  const photoCount = profile.photos?.length || 0;
-  const primaryPhoto = profile.photos?.find((p) => p.isPrimary);
+  const rawPhotos = Array.isArray(profile.photos) ? profile.photos : [];
+  // Gate every photo URL BEFORE it reaches the grid or the lightbox.
+  const safePhotos = rawPhotos
+    .map((p) => {
+      const u = p?.url || p?.secure_url;
+      const s = safeMediaUrl(u);
+      return s ? { ...p, url: s } : null;
+    })
+    .filter(Boolean);
+
+  const photoCount = safePhotos.length;
+  const primaryPhoto = safePhotos.find((p) => p.isPrimary) || safePhotos[0];
+  const displayname = sanitizeText(profile.name, 60) || "Member";
 
   return (
     <>
@@ -332,7 +319,6 @@ function Profile() {
 
       <main className="profile-page py-4 py-md-5" id="main-content">
         <div className="container">
-          {/* Header */}
           <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
             <h1 className="fw-bold mb-1">My Profile</h1>
             <button
@@ -346,7 +332,6 @@ function Profile() {
             </button>
           </div>
 
-          {/* Alerts */}
           {error && (
             <div className="alert alert-danger" role="alert">
               {error}
@@ -358,7 +343,6 @@ function Profile() {
             </div>
           )}
 
-          {/* Photos Section */}
           <div className="card border-0 shadow-sm rounded-4 mb-4">
             <div className="card-body p-3 p-md-4">
               <div className="d-flex justify-content-between align-items-center mb-3">
@@ -368,7 +352,6 @@ function Profile() {
                     {photoCount}/{MAX_PHOTOS} photos
                   </small>
                 </div>
-
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -391,11 +374,10 @@ function Profile() {
                     </>
                   )}
                 </button>
-
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
                   className="d-none"
                   onChange={handleUploadPhoto}
                   aria-hidden="true"
@@ -404,11 +386,7 @@ function Profile() {
 
               {photoCount > 0 ? (
                 <div className="row g-3">
-                  {profile.photos.map((photo, index) => (
-                    // ✅ FIX: photoSchema has {_id:false}, so photo._id is undefined.
-                    // The server contract (delete / set-primary / reorder) is keyed on
-                    // publicId. Use it for the React key too (fallback to index so a
-                    // legacy null-publicId row can never produce duplicate keys).
+                  {safePhotos.map((photo, index) => (
                     <div
                       className="col-6 col-md-4"
                       key={photo.publicId || `idx-${index}`}
@@ -416,11 +394,10 @@ function Profile() {
                       <div className="profile-photo-card position-relative">
                         <SafeImage
                           src={safeCardImg(photo.url)}
-                          alt={`${sanitizeText(profile.name, 60)} photo ${
-                            index + 1
-                          }`}
+                          alt={`${displayname} photo ${index + 1}`}
                           className="profile-photo"
                           loading="lazy"
+                          style={{ objectFit: "cover" }}
                           onClick={() => setLightboxIndex(index)}
                           role="button"
                           tabIndex={0}
@@ -445,8 +422,6 @@ function Profile() {
                             <button
                               type="button"
                               className="btn btn-light btn-sm me-1"
-                              // ✅ FIX: pass publicId (the server's key), not the
-                              // non-existent photo._id.
                               onClick={() => handleSetPrimary(photo.publicId)}
                               aria-label={`Set photo ${index + 1} as primary`}
                               disabled={deletingPhoto}
@@ -457,7 +432,6 @@ function Profile() {
                           <button
                             type="button"
                             className="btn btn-danger btn-sm"
-                            // ✅ FIX: stash publicId for the confirm dialog, not _id.
                             onClick={() => setPhotoToDelete(photo.publicId)}
                             aria-label={`Delete photo ${index + 1}`}
                             disabled={deletingPhoto}
@@ -495,68 +469,75 @@ function Profile() {
             </div>
           </div>
 
-          {/* Profile Information */}
           <div className="card border-0 shadow-sm rounded-4 mb-4">
             <div className="card-body p-4">
               <div className="d-flex align-items-center gap-3 mb-4">
                 <div className="profile-avatar">
-                  {primaryPhoto?.url ? (
-                    <SafeImage
-                      src={safeAvatarImg(primaryPhoto?.url)}
-                      alt=""
-                      style={{ objectFit: "cover" }}
-                    />
-                  ) : (
-                    <SafeImage
-                      src={DEFAULT_AVATAR}
-                      alt=""
-                      style={{ objectFit: "contain", background: "#f1f5f9" }}
-                    />
-                  )}
+                  <SafeImage
+                    src={safeAvatarImg(primaryPhoto?.url)}
+                    alt=""
+                    style={{ objectFit: "cover" }}
+                  />
                 </div>
                 <div>
-                  <h2 className="fw-bold mb-1">{profile.name}</h2>
-                  <p className="text-muted mb-0">{profile.email}</p>
+                  <h2 className="fw-bold mb-1">{displayname}</h2>
+                  <p className="text-muted mb-0">
+                    {sanitizeText(profile.email, 120)}
+                  </p>
                 </div>
               </div>
 
               <div className="row g-4">
                 <div className="col-12 col-md-6">
                   <small className="text-muted d-block">Gender</small>
-                  <strong>{profile.gender || "Not specified"}</strong>
+                  <strong>
+                    {sanitizeText(profile.gender, 40) || "Not specified"}
+                  </strong>
                 </div>
                 <div className="col-12 col-md-6">
                   <small className="text-muted d-block">
                     Relationship Goal
                   </small>
-                  <strong>{profile.relationshipGoal || "Not specified"}</strong>
+                  <strong>
+                    {sanitizeText(profile.relationshipGoal, 40) ||
+                      "Not specified"}
+                  </strong>
                 </div>
                 <div className="col-12">
                   <small className="text-muted d-block">Bio</small>
                   <p className="mb-0">
-                    {profile.bio || "Tell people a little about yourself."}
+                    {sanitizeText(profile.bio, 1000) ||
+                      "Tell people a little about yourself."}
                   </p>
                 </div>
                 <div className="col-12 col-md-6">
                   <small className="text-muted d-block">Occupation</small>
-                  <strong>{profile.occupation || "Not specified"}</strong>
+                  <strong>
+                    {sanitizeText(profile.occupation, 60) || "Not specified"}
+                  </strong>
                 </div>
                 <div className="col-12 col-md-6">
                   <small className="text-muted d-block">Education</small>
-                  <strong>{profile.education || "Not specified"}</strong>
+                  <strong>
+                    {sanitizeText(profile.education, 60) || "Not specified"}
+                  </strong>
                 </div>
                 <div className="col-12">
                   <small className="text-muted d-block">Interests</small>
-                  {profile.interests?.length > 0 ? (
+                  {Array.isArray(profile.interests) &&
+                  profile.interests.length > 0 ? (
                     <div className="d-flex flex-wrap gap-2 mt-2">
-                      {profile.interests.map((interest) => (
-                        <span
-                          className="badge rounded-pill bg-light text-dark border"
-                          key={interest}
-                        >
-                          {interest}
-                        </span>
-                      ))}
+                      {profile.interests
+                        .map((i) => sanitizeText(i, 40))
+                        .filter(Boolean)
+                        .map((interest, i) => (
+                          <span
+                            key={`pi-${i}`}
+                            className="badge rounded-pill bg-light text-dark border"
+                          >
+                            {interest}
+                          </span>
+                        ))}
                     </div>
                   ) : (
                     <span className="text-muted">No interests added yet.</span>
@@ -566,7 +547,6 @@ function Profile() {
             </div>
           </div>
 
-          {/* Danger Zone */}
           <div className="card rounded-4 mb-4 profile-danger-zone">
             <div className="card-body p-4">
               <div className="d-flex align-items-start gap-3 mb-3">
@@ -586,7 +566,6 @@ function Profile() {
                   </p>
                 </div>
               </div>
-
               <div className="profile-danger-action">
                 <div>
                   <h6 className="fw-bold mb-1">Delete my account</h6>
@@ -613,16 +592,14 @@ function Profile() {
         </div>
       </main>
 
-      {/* Lightbox */}
       {lightboxIndex !== null && (
         <PhotoLightbox
-          photos={profile.photos}
+          photos={safePhotos}
           initialIndex={lightboxIndex}
           onClose={() => setLightboxIndex(null)}
         />
       )}
 
-      {/* Delete Photo Confirmation */}
       <ConfirmDialog
         open={photoToDelete !== null}
         title="Delete this photo?"
@@ -635,7 +612,6 @@ function Profile() {
         onConfirm={() => handleDeletePhoto(photoToDelete)}
       />
 
-      {/* Delete Account Modal */}
       {showDeleteModal && (
         <div className="delete-modal-overlay" onClick={closeDeleteModal}>
           <div
@@ -779,8 +755,8 @@ function Profile() {
                   </>
                 ) : (
                   <>
-                    <i className="bi bi-trash-fill" aria-hidden="true"></i>Yes,
-                    Delete My Account
+                    <i className="bi bi-trash-fill" aria-hidden="true"></i>
+                    Yes, Delete My Account
                   </>
                 )}
               </button>

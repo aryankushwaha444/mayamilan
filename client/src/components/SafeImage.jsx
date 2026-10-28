@@ -1,8 +1,6 @@
 // client/src/components/SafeImage.jsx
-//
-// Renders only safe media URLs.
-// If URL is unsafe or fails to load, falls back to DEFAULT_AVATAR.
-// This prevents attacker-controlled image hosts and blank broken-image boxes.
+// Renders only safe media URLs. Unsafe URL OR load error -> DEFAULT_AVATAR.
+// Prevents attacker-controlled image hosts and blank broken-image boxes.
 
 import { useState } from "react";
 import { isSafeMediaUrl, DEFAULT_AVATAR } from "../utils/mediaSecurity";
@@ -15,7 +13,6 @@ export default function SafeImage({
   ...rest
 }) {
   const [failed, setFailed] = useState(false);
-
   const safeSrc = !failed && isSafeMediaUrl(src) ? src : fallback;
 
   return (

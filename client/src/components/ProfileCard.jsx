@@ -1,3 +1,4 @@
+// client/src/components/ProfileCard.jsx
 import { useMemo, memo, useState } from "react";
 import { Link } from "react-router-dom";
 import SafeImage from "./SafeImage.jsx";
@@ -7,30 +8,20 @@ import {
   sanitizeText,
 } from "../utils/mediaSecurity";
 
-// ✅ Moved helper functions outside the component for better performance and readability
 function calculateAge(dateOfBirth) {
   if (!dateOfBirth) return null;
-
-  const safeUserId = isValidObjectId(user?._id) ? String(user._id) : null;
-  const displayName = sanitizeText(user?.name, 60) || "User";
-
   const birthDate = new Date(dateOfBirth);
-
-  // ✅ Guard against invalid dates
   if (isNaN(birthDate.getTime())) return null;
-
   const today = new Date();
   let age = today.getFullYear() - birthDate.getFullYear();
   const monthDifference = today.getMonth() - birthDate.getMonth();
-
   if (
     monthDifference < 0 ||
     (monthDifference === 0 && today.getDate() < birthDate.getDate())
   ) {
     age--;
   }
-
-  return age >= 0 ? age : null;
+  return age >= 0 && age < 150 ? age : null;
 }
 
 function formatRelationshipGoal(goal) {
@@ -41,22 +32,33 @@ function formatRelationshipGoal(goal) {
     friendship: "Friendship",
     "not-sure": "Not Sure",
   };
-
   return labels[goal] || goal;
 }
 
 function ProfileCard({ user, onLike, onPass }) {
-  // ✅ Local state to prevent spam clicking
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const age = useMemo(() => calculateAge(user.dateOfBirth), [user.dateOfBirth]);
+  const safeUserId = isValidObjectId(user?._id) ? String(user._id) : null;
+  const displayName = sanitizeText(user?.name, 60) || "User";
+  const age = useMemo(
+    () => calculateAge(user?.dateOfBirth),
+    [user?.dateOfBirth],
+  );
 
   const primaryPhoto =
-    user.photos?.find((photo) => photo.isPrimary) || user.photos?.[0];
+    user?.photos?.find((photo) => photo?.isPrimary) || user?.photos?.[0];
 
-  // ✅ Handlers with loading state
+  const city = sanitizeText(user?.location?.city, 60);
+  const country = sanitizeText(user?.location?.country, 60);
+  const occupation = sanitizeText(user?.occupation, 60);
+  const goal = sanitizeText(user?.relationshipGoal, 40);
+  const bio = sanitizeText(user?.bio, 300);
+  const interests = Array.isArray(user?.interests)
+    ? user.interests.map((i) => sanitizeText(i, 40)).filter(Boolean)
+    : [];
+
   const handleLike = async () => {
-    if (isProcessing) return;
+    if (isProcessing || !safeUserId) return;
     setIsProcessing(true);
     try {
       await onLike?.(user);
@@ -78,25 +80,16 @@ function ProfileCard({ user, onLike, onPass }) {
   return (
     <div className="card border-0 shadow-sm h-100 profile-discovery-card">
       <div className="position-relative discovery-image-container">
-        {primaryPhoto?.url ? (
-          <SafeImage
-            src={safeCardImg(primaryPhoto?.url)}
-            alt={`${displayName}'s profile`}
-            loading="lazy"
-            decoding="async"
-            className="card-img-top discovery-profile-image"
-            style={{ objectFit: "cover" }}
-          />
-        ) : (
-          <SafeImage
-            src={DEFAULT_AVATAR}
-            alt={`${displayName} — no photo`}
-            className="card-img-top discovery-profile-image"
-            style={{ objectFit: "contain", background: "#f1f5f9" }}
-          />
-        )}
+        <SafeImage
+          src={safeCardImg(primaryPhoto?.url)}
+          alt={`${displayName}'s profile`}
+          loading="lazy"
+          decoding="async"
+          className="card-img-top discovery-profile-image"
+          style={{ objectFit: "cover" }}
+        />
 
-        {user.isOnline && (
+        {user?.isOnline && (
           <span
             className="position-absolute top-0 end-0 m-3 badge rounded-pill bg-success d-flex align-items-center gap-1"
             aria-label="User is online"
@@ -118,7 +111,7 @@ function ProfileCard({ user, onLike, onPass }) {
 
       <div className="card-body d-flex flex-column p-4">
         <h5 className="card-title mb-1">
-          {user.name}
+          {displayName}
           {age !== null && (
             <span
               className="fw-normal text-muted"
@@ -130,44 +123,41 @@ function ProfileCard({ user, onLike, onPass }) {
           )}
         </h5>
 
-        {user.location?.city && (
+        {(city || country) && (
           <p className="text-muted small mb-2">
             <i className="bi bi-geo-alt me-1" aria-hidden="true"></i>
-            {user.location.city}
-            {user.location.country && `, ${user.location.country}`}
+            {[city, country].filter(Boolean).join(", ")}
           </p>
         )}
 
-        {user.occupation && (
+        {occupation && (
           <p className="small mb-2">
             <i className="bi bi-briefcase me-1" aria-hidden="true"></i>
-            {user.occupation}
+            {occupation}
           </p>
         )}
 
-        {user.relationshipGoal && (
+        {goal && (
           <span className="badge bg-light text-dark align-self-start mb-3">
-            {formatRelationshipGoal(user.relationshipGoal)}
+            {formatRelationshipGoal(goal)}
           </span>
         )}
 
-        {user.bio && (
-          <p className="text-muted small discovery-bio">{user.bio}</p>
-        )}
+        {bio && <p className="text-muted small discovery-bio">{bio}</p>}
 
-        {user.interests?.length > 0 && (
+        {interests.length > 0 && (
           <div className="mb-3" aria-label="Interests">
-            {user.interests.slice(0, 4).map((interest) => (
+            {interests.slice(0, 4).map((interest, i) => (
               <span
-                key={interest}
+                key={`int-${i}`}
                 className="badge rounded-pill bg-light text-dark me-1 mb-1"
               >
                 {interest}
               </span>
             ))}
-            {user.interests.length > 4 && (
+            {interests.length > 4 && (
               <span className="badge rounded-pill bg-light text-dark me-1 mb-1">
-                +{user.interests.length - 4}
+                +{interests.length - 4}
               </span>
             )}
           </div>
@@ -184,7 +174,7 @@ function ProfileCard({ user, onLike, onPass }) {
             onClick={handlePass}
             disabled={isProcessing}
             title="Pass"
-            aria-label={`Pass on ${user.name}`}
+            aria-label={`Pass on ${displayName}`}
           >
             <i className="bi bi-x-lg" aria-hidden="true"></i>
           </button>
@@ -211,20 +201,18 @@ function ProfileCard({ user, onLike, onPass }) {
 
           <button
             type="button"
-            className={`btn flex-fill ${
-              user.isLiked ? "btn-danger" : "btn-primary"
-            }`}
+            className={`btn flex-fill ${user?.isLiked ? "btn-danger" : "btn-primary"}`}
             onClick={handleLike}
-            disabled={isProcessing}
-            title={user.isLiked ? "Unlike" : "Like"}
+            disabled={isProcessing || !safeUserId}
+            title={user?.isLiked ? "Unlike" : "Like"}
             aria-label={
-              user.isLiked ? `Unlike ${user.name}` : `Like ${user.name}`
+              user?.isLiked ? `Unlike ${displayName}` : `Like ${displayName}`
             }
-            aria-pressed={user.isLiked}
+            aria-pressed={!!user?.isLiked}
           >
             <i
               className={`bi ${
-                user.isLiked ? "bi-heartbreak-fill" : "bi-heart-fill"
+                user?.isLiked ? "bi-heartbreak-fill" : "bi-heart-fill"
               }`}
               aria-hidden="true"
             ></i>
@@ -235,5 +223,17 @@ function ProfileCard({ user, onLike, onPass }) {
   );
 }
 
-// 👇 EXPORT WITH MEMO
-export default memo(ProfileCard);
+function areEqual(prevProps, nextProps) {
+  const p = prevProps.user;
+  const n = nextProps.user;
+  if (!p || !n) return p === n;
+  return (
+    p._id === n._id &&
+    p.name === n.name &&
+    p.isLiked === n.isLiked &&
+    p.isOnline === n.isOnline &&
+    (p.photos?.length || 0) === (n.photos?.length || 0)
+  );
+}
+
+export default memo(ProfileCard, areEqual);
