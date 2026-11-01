@@ -1,6 +1,14 @@
 // src/api/posts.ts
 import { api } from "./client";
 
+export interface FeedPostImage {
+  url: string;
+  publicId?: string;
+  width?: number;
+  height?: number;
+  aspectRatio?: number;
+}
+
 export interface FeedPost {
   _id: string;
   author: {
@@ -8,61 +16,95 @@ export interface FeedPost {
     name: string;
     photos?: Array<{ url: string; isPrimary?: boolean }>;
     occupation?: string;
+    isVerified?: boolean;
   };
   content: string;
-  images?: string[];
-  likes: string[];
-  comments: Array<{
-    _id: string;
-    user: { _id: string; name: string; photos?: Array<{ url: string }> };
-    text: string;
-    createdAt: string;
-  }>;
+  // SERVER TRUTH (server/models/Post.js): images are OBJECTS, not strings.
+  images?: FeedPostImage[];
+  likesCount?: number;
+  savesCount?: number;
+  commentsCount?: number;
+  sharesCount?: number;
   isLiked?: boolean;
   isSaved?: boolean;
+  isEdited?: boolean;
+  editedAt?: string;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface FeedComment {
+  _id: string;
+  // server Comment model field is `content` (web addComment posts { content })
+  content: string;
+  author?: { _id: string; name: string; photos?: Array<{ url: string }> };
+  user?: { _id: string; name: string; photos?: Array<{ url: string }> };
+  createdAt: string;
+}
+
+// GET /api/posts/:id  (server/routes/post.routes.js, under protect)
+export async function fetchPostById(postId: string): Promise<any> {
+  const { data } = await api.get(`/api/posts/${postId}`);
+  return data;
+}
+
+// GET /api/posts/:id/comments
+export async function fetchPostComments(
+  postId: string,
+  page = 1,
+  limit = 50,
+): Promise<any> {
+  const { data } = await api.get(`/api/posts/${postId}/comments`, {
+    params: { page, limit },
+  });
+  return data;
 }
 
 // web getFeed(page,limit) => parity; backend already accepts limit.
 export async function fetchFeedPosts(
   page = 1,
-  limit = 20
+  limit = 20,
 ): Promise<{ posts: FeedPost[]; total: number }> {
   const { data } = await api.get("/api/posts", { params: { page, limit } });
   return data;
 }
-
-// SETTLED by #4 (no longer "unproven"): web CreatePost appends field "content" (string) +
-// field "images" (FILES) into a FormData and posts multipart; the server route is
-// upload.array(...) (upload.middleware.js:436). So mobile MUST send the SAME multipart shape —
-// JSON here was a latent 415/500 (multer skips non-multipart => req.files undefined). Field
-// names "content"/"images" are READ off web, not guessed. NO explicit Content-Type: this
-// mirrors web createPost ("let axios auto-detect boundary") AND the working mobile chat upload
-// (uploadChatAttachment posts FormData via the same `api` instance with no header and the real
-// 0:07 clips prove mobile axios auto-sets the multipart boundary). Setting application/json
-// would make multer skip => the exact bug we're fixing.
 export interface PostFilePart {
   uri: string;
   name?: string;
   type?: string;
 }
+
 export async function createFeedPost(
   content: string,
-  files: PostFilePart[] = []
-) {
+  files: { uri: string; name: string; type: string }[] = [],
+): Promise<any> {
   const fd = new FormData();
-  fd.append("content", (content || "").trim());
-  for (const f of files) {
-    // RN file-part shape {uri,name,type}; `as any` satisfies lib-DOM FormData typing without
-    // changing the wire bytes (the chat upload uses the identical part shape and works).
-    fd.append("images", {
-      uri: f.uri,
-      name: f.name || `image-${Date.now()}.jpg`,
-      type: f.type || "image/jpeg",
-    } as any);
+  fd.append("content", typeof content === "string" ? content : "");
+
+  for (const f of Array.isArray(files) ? files : []) {
+    if (!f || typeof f.uri !== "string" || !f.uri) continue; // skip unusable asset
+    const type = typeof f.type === "string" && f.type ? f.type : "image/jpeg";
+    const name =
+      typeof f.name === "string" && f.name ? f.name : `image-${Date.now()}.jpg`;
+    // OBJECT value (not the string uri) + filename 3rd arg = a real file part.
+    fd.append("images", { uri: f.uri, type, name } as any, name);
   }
-  const { data } = await api.post("/api/posts", fd); // no headers => multipart boundary auto
-  return data;
+
+  const { data } = await api.post("/api/posts", fd, {
+    headers: { "Content-Type": "multipart/form-data" },
+    transformRequest: [(d: any) => d], // Killer-A defense (transformRequest path)
+  });
+
+  const payload: any = data?.data ?? data;
+  // "200-but-failed" API style -> convert to a thrown error so the UI shows truth.
+  if (payload && payload.success === false) {
+    const err: any = new Error(
+      typeof payload.message === "string" ? payload.message : "Create failed",
+    );
+    err.response = { status: payload.status ?? 400, data: payload };
+    throw err;
+  }
+  return payload;
 }
 
 export async function togglePostLike(postId: string) {
@@ -91,4 +133,19 @@ export async function getShareTargets(): Promise<any> {
 export async function sharePost(postId: string, userIds: string[]) {
   const { data } = await api.post(`/api/posts/${postId}/share`, { userIds });
   return data;
+}
+
+export async function editFeedPost(
+  postId: string,
+  content: string,
+): Promise<any> {
+  const { data } = await api.put(`/api/posts/${encodeURIComponent(postId)}`, {
+    content,
+  });
+  return data?.data ?? data;
+}
+
+export async function deleteFeedPost(postId: string): Promise<any> {
+  const { data } = await api.delete(`/api/posts/${encodeURIComponent(postId)}`);
+  return data?.data ?? data;
 }

@@ -109,7 +109,7 @@ const createArchive = (data, filePath) => {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(
       () => reject(new Error("Archive creation timed out")),
-      ARCHIVE_TIMEOUT_MS
+      ARCHIVE_TIMEOUT_MS,
     );
     const output = createWriteStream(filePath);
     const archive = archiver("zip", { zlib: { level: 9 } });
@@ -142,7 +142,7 @@ export const deleteAccount = async (req, res) => {
 
   try {
     const user = await User.findById(userId).select(
-      "+password +twoFactorSecret"
+      "+password +twoFactorSecret",
     );
     if (!user)
       return res
@@ -151,7 +151,7 @@ export const deleteAccount = async (req, res) => {
 
     if (user.deletedAt) {
       const daysLeft = Math.ceil(
-        (user.scheduledDeletionAt - new Date()) / (1000 * 60 * 60 * 24)
+        (user.scheduledDeletionAt - new Date()) / (1000 * 60 * 60 * 24),
       );
       return res.status(409).json({
         success: false,
@@ -175,7 +175,7 @@ export const deleteAccount = async (req, res) => {
 
     const now = new Date();
     const scheduledDeletion = new Date(
-      now.getTime() + GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000
+      now.getTime() + GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000,
     );
 
     user.isActive = false;
@@ -187,24 +187,45 @@ export const deleteAccount = async (req, res) => {
 
     await RefreshToken.updateMany(
       { user: userId, revokedAt: null },
-      { revokedAt: now }
+      { revokedAt: now },
     );
 
     await Promise.all([
       Match.updateMany(
         { users: userId, isActive: true },
-        { $set: { isActive: false, unmatchedAt: now, unmatchedBy: userId } }
+        { $set: { isActive: false, unmatchedAt: now, unmatchedBy: userId } },
       ),
       Conversation.updateMany(
         { participants: userId, isActive: true },
-        { $set: { isActive: false } }
+        { $set: { isActive: false } },
       ),
     ]);
 
     res.clearCookie("refreshToken", {
       httpOnly: true,
       secure: NODE_ENV === "production",
-      sameSite: NODE_ENV === "production" ? "none" : "lax",
+      sameSite: "lax", // matches the auth layer's documented first‑party precondition (was "none" in prod)
+      path: "/",
+    });
+
+    // Defensive hygiene: clear any pending half-flow cookies so an old pending
+    // 2FA/reactivation cookie cannot be resumed after a fresh deactivation.
+    res.clearCookie("reactivatePending", {
+      httpOnly: true,
+      secure: NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+    });
+    res.clearCookie("login2faPending", {
+      httpOnly: true,
+      secure: NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+    });
+    res.clearCookie("oauth2faPending", {
+      httpOnly: true,
+      secure: NODE_ENV === "production",
+      sameSite: "lax",
       path: "/",
     });
 
@@ -251,7 +272,7 @@ export const exportUserData = async (req, res) => {
 
   try {
     const user = await User.findById(userId).select(
-      "+password +twoFactorSecret"
+      "+password +twoFactorSecret",
     );
     if (!user)
       return res
@@ -285,7 +306,7 @@ export const exportUserData = async (req, res) => {
     ] = await Promise.all([
       User.findById(userId)
         .select(
-          "-password -refreshToken -twoFactorSecret -twoFactorBackupCodes"
+          "-password -refreshToken -twoFactorSecret -twoFactorBackupCodes",
         )
         .lean(),
       Post.find({ author: userId, isDeleted: false }).lean(),
@@ -434,7 +455,7 @@ export const cancelDeletion = async (req, res) => {
 
   try {
     const user = await User.findById(userId).select(
-      "+password +twoFactorSecret"
+      "+password +twoFactorSecret",
     );
     if (!user)
       return res
@@ -480,11 +501,14 @@ export const cancelDeletion = async (req, res) => {
     await Promise.all([
       Match.updateMany(
         { users: userId, isActive: false, unmatchedBy: userId },
-        { $set: { isActive: true }, $unset: { unmatchedAt: 1, unmatchedBy: 1 } }
+        {
+          $set: { isActive: true },
+          $unset: { unmatchedAt: 1, unmatchedBy: 1 },
+        },
       ),
       Conversation.updateMany(
         { participants: userId, isActive: false },
-        { $set: { isActive: true } }
+        { $set: { isActive: true } },
       ),
     ]);
 

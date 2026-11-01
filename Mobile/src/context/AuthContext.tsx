@@ -18,6 +18,11 @@ import {
 import { saveToken, getToken, clearToken } from "../lib/secureStore";
 import { connectSocket, disconnectSocket } from "../api/socket";
 import { api } from "../api/client";
+import {
+  reactivateAccount,
+  extractReactivationOffer,
+  type ReactivateData,
+} from "../auth/reactivation";
 
 /* ------------------------------------------------------------------ *
  * SECURITY: derive the enum unions straight from the API contract.
@@ -59,38 +64,76 @@ const NON_MERGEABLE: ReadonlySet<string> = new Set([
 ]);
 
 function sanitizeMerge<T extends Record<string, unknown>>(
-  patch: T
+  patch: T,
 ): Partial<T> {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(patch)) {
+    // Structural guard, distinct from the semantic NON_MERGEABLE list above:
+    // JSON.parse can materialize an OWN "__proto__"/"constructor"/"prototype"
+    // key (the classic prototype-pollution vector), which Object.keys() DOES
+    // return and which would otherwise reach the spread in updateUserState.
+    // These are never legitimate profile fields, so skipping them is
+    // non-regressive for the flat patches this app passes (e.g. { photos }).
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
     if (!NON_MERGEABLE.has(k)) out[k] = patch[k];
   }
   return out as Partial<T>;
 }
 
+/* Normalized auth error shape. `reactivation` is the SINGLE allowlisted
+ * structured signal restored through the enumeration-defense layer below; it is
+ * present ONLY when the server explicitly authorized reactivation. Everything
+ * else about the raw error stays stripped. */
+type NormAuthError = Error & {
+  status?: number;
+  code?: string;
+  /* Allowlisted reactivation offer (server-issued, single-purpose, re-validated
+   * server-side on POST /auth/reactivate). Attached ONLY on 403/deactivated +
+   * canReactivate===true. The raw `.response` and the server `message` remain
+   * stripped, so account-enumeration via response text is still blocked. */
+  reactivation?: ReactivateData;
+};
+
 /* Normalize any thrown error into a SAFE shape: a generic message + a
  * numeric status/code for branching, and crucially NO `.response` — so a
  * screen that does `err?.response?.data?.message` gets `undefined` and
  * falls back to its own generic copy instead of leaking server text
- * (account enumeration / internal detail). */
-function normalizeAuthError(
-  err: unknown
-): Error & { status?: number; code?: string } {
+ * (account enumeration / internal detail).
+ *
+ * EXCEPTION (the one allowlist): when the server explicitly authorized
+ * reactivation (403/deactivated + canReactivate===true), we attach ONLY the
+ * sanitized offer (extractReactivationOffer) as `norm.reactivation`. This is
+ * strictly narrower than the web's raw err.response.data read and matches the
+ * file's own allowlist philosophy (NON_MERGEABLE / sanitizeMerge). Suppressing
+ * the offer would be an availability bug, not a security win, because the token
+ * is server-issued and re-validated server-side. Every OTHER flag remains
+ * collapsed to the safe generic = fail-closed. */
+function normalizeAuthError(err: unknown): NormAuthError {
   const e = err as any;
   const status: number | undefined = e?.response?.status;
   const safe =
     status === 401
       ? "Session expired. Please sign in again."
       : status === 409
-      ? "That account already exists."
-      : status === 429
-      ? "Too many attempts. Please try again later."
-      : status === 400
-      ? "Invalid details. Please check and try again."
-      : "Something went wrong. Please try again.";
-  const norm = new Error(safe) as Error & { status?: number; code?: string };
+        ? "That account already exists."
+        : status === 429
+          ? "Too many attempts. Please try again later."
+          : status === 400
+            ? "Invalid details. Please check and try again."
+            : "Something went wrong. Please try again.";
+  const norm = new Error(safe) as NormAuthError;
   norm.status = status;
   norm.code = e?.code; // network/timeout codes are non-sensitive
+  // Restore ONLY the reactivation offer through the allowlist (see type above).
+  // The raw body / server message stay stripped -> enumeration defense intact.
+  const rd = e?.response?.data;
+  if (
+    (e?.response?.status === 403 || rd?.deactivated === true) &&
+    rd?.canReactivate === true
+  ) {
+    const offer = extractReactivationOffer(rd);
+    if (offer) norm.reactivation = offer;
+  }
   return norm;
 }
 
@@ -101,7 +144,7 @@ type AuthState = {
   login: (
     email: string,
     password: string,
-    turnstileToken?: string
+    turnstileToken?: string,
   ) => Promise<void>;
   register: (payload: {
     name: string;
@@ -115,6 +158,15 @@ type AuthState = {
     _formLoadTime?: number;
   }) => Promise<void>;
   loginWithGoogle: (idToken: string) => Promise<void>;
+  /* Reactivate a deactivated account inside the grace window using the
+   * server-issued token from the login 403. Performs the SAME session
+   * side-effects as login()/register()/loginWithGoogle() (saveToken + setUser +
+   * connectSocket + setLoading(false) + generation bump) so the auth-gated root
+   * swaps to the app with NO navigation from the caller. The reactivationToken
+   * is consumed once for the POST and dropped (never persisted, never logged).
+   * Throws normalizeAuthError on failure (safe copy; the screen shows it inside
+   * the reactivation modal). */
+  reactivate: (reactivationToken: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -195,7 +247,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw normalizeAuthError(err);
       }
     },
-    [bump]
+    [bump],
   );
 
   const register = useCallback(
@@ -226,7 +278,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw normalizeAuthError(err);
       }
     },
-    [bump]
+    [bump],
   );
 
   const loginWithGoogle = useCallback(
@@ -249,7 +301,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw normalizeAuthError(err);
       }
     },
-    [bump]
+    [bump],
+  );
+
+  const reactivate = useCallback(
+    async (reactivationToken: string) => {
+      // Fail closed on an empty/!string token: web's exact copy, NO network.
+      // Thrown as a NormAuthError (status 410) so the screen's loginErrorMessage
+      // surfaces it verbatim inside the modal. Never persisted, never logged.
+      if (
+        typeof reactivationToken !== "string" ||
+        reactivationToken.length === 0
+      ) {
+        const e = new Error(
+          "Link expired. Use 'Continue with Google' or log in again.",
+        ) as NormAuthError;
+        e.status = 410;
+        throw e;
+      }
+      bump();
+      try {
+        // Validated transport (auth/reactivation.ts): POST /api/auth/reactivate,
+        // response shape checked -> {accessToken, user} or throws. The
+        // reactivationToken is consumed here and dropped; it is NEVER saved.
+        const { accessToken, user } =
+          await reactivateAccount(reactivationToken);
+        // Same session side-effects as login()/register()/loginWithGoogle():
+        // the server is authoritative for the full user object on a successful
+        // auth, so setUser is DIRECT (NOT sanitizeMerge, which guards LOCAL
+        // patches only). Only the resulting session accessToken is persisted.
+        await saveToken(accessToken);
+        setUser(user ?? null);
+        setLoading(false);
+        await connectSocket();
+      } catch (err) {
+        // Fail closed: strip .response + server message (enumeration defense);
+        // attach NO reactivation offer (a reactivate error is never a 403 offer).
+        throw normalizeAuthError(err);
+      }
+    },
+    [bump],
   );
 
   const logout = useCallback(async () => {
@@ -277,9 +368,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const updateUserState = useCallback((updated: Partial<AuthUser>) => {
-    // Strip privilege/verification/secret fields before merging into state.
+    // Strip privilege/verification/secret fields (and proto-pollution own-keys)
+    // before merging into state.
     setUser((prev) =>
-      prev ? { ...prev, ...sanitizeMerge(updated as any) } : null
+      prev ? { ...prev, ...sanitizeMerge(updated as any) } : null,
     );
   }, []);
 
@@ -291,6 +383,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       register,
       loginWithGoogle,
+      reactivate,
       logout,
       refreshProfile,
       refresh: refreshProfile,
@@ -302,10 +395,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       register,
       loginWithGoogle,
+      reactivate,
       logout,
       refreshProfile,
       updateUserState,
-    ]
+    ],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

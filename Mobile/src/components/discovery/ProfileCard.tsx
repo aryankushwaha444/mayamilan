@@ -7,11 +7,17 @@
 //
 // SECURITY:
 // - no raw URI
-// - no unsplash
+// - no unsplash (KB-proven BRZ7.GAMES casino vector)
 // - no off-allowlist host
 // - no blank attacker-sized image box
+//
+// BEHAVIOR FIX:
+// - primary photo is the LEAD photo (index 0), matching web ProfileCard semantics,
+//   so "set primary photo" is reflected in Discovery.
+// - the rendered list is gated + deduped + primary-first; the incoming photoIndex is
+//   clamped into that list, so a blocked/missing entry can never show a blank card.
 
-import React from "react";
+import React, { useMemo } from "react";
 import {
   View,
   Text,
@@ -25,7 +31,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import RemoteImage from "../common/RemoteImage";
 
 import { colors, brand, radius, cardShadow } from "../../theme";
-import { isSafeMediaUrl, normalizeMediaUrl } from "../../utils/media";
+import { resolveSafeMediaUrl, normalizeMediaUrl } from "../../utils/media";
 import type { CandidateUser } from "../../api/discovery";
 
 // depth-2 (src/components/discovery/) => 3 hops to Mobile/assets
@@ -52,21 +58,29 @@ const cleanText = (v: unknown, max = 80): string =>
     ? v.replace(CONTROL_CHARS_RE, "").trim().slice(0, max)
     : "";
 
-function cardSource(
-  user: CandidateUser,
-  photoIndex: number
-): { uri: string } | number {
-  const photos = (user as any)?.photos;
+// resolveSafeMediaUrl already extracts .url / .secure_url / .path from a photo object,
+// so we can pass the whole photo in. normalizeMediaUrl then makes Cloudinary iOS-safe.
+function safeUri(photo: unknown): string | null {
+  const gated = resolveSafeMediaUrl(photo);
+  return gated ? normalizeMediaUrl(gated) : null;
+}
 
-  const url =
-    (Array.isArray(photos) && photos[photoIndex]?.url) ||
-    photos?.[0]?.url ||
-    null;
+// Primary-first, deduped, only renderable (gated) photos.
+function orderedSafePhotos(user: any): { uri: string }[] {
+  const photos = Array.isArray(user?.photos) ? user.photos : [];
+  const primary = photos.find((p: any) => p?.isPrimary === true);
+  const rest = photos.filter((p: any) => p !== primary);
+  const ordered = primary ? [primary, ...rest] : rest;
 
-  const safe = isSafeMediaUrl(url) ? url : null;
-  const normalized = safe ? normalizeMediaUrl(safe) : null;
-
-  return normalized ? { uri: normalized } : DEFAULT_AVATAR;
+  const out: { uri: string }[] = [];
+  const seen = new Set<any>();
+  for (const p of ordered) {
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    const uri = safeUri(p);
+    if (uri) out.push({ uri });
+  }
+  return out;
 }
 
 export default function ProfileCard({
@@ -82,11 +96,15 @@ export default function ProfileCard({
   likeSize,
   isProcessingLike,
 }: Props) {
-  const photoCount = Array.isArray((user as any).photos)
-    ? (user as any).photos.length
-    : 0;
+  const safePhotos = useMemo(() => orderedSafePhotos(user), [user]);
+  const photoCount = safePhotos.length;
 
-  const src = cardSource(user, photoIndex);
+  // Clamp the parent's raw index into the gated list so it can never point at a
+  // blocked/missing photo and blank the card.
+  const effIndex =
+    photoCount === 0 ? 0 : Math.min(Math.max(photoIndex, 0), photoCount - 1);
+
+  const src = safePhotos[effIndex] ?? DEFAULT_AVATAR;
 
   const name = cleanText((user as any).name, 60) || "Member";
   const city = cleanText((user as any).location?.city, 60) || "Nepal";
@@ -108,15 +126,16 @@ export default function ProfileCard({
             source={src as any}
             style={st.cardImage}
             resizeMode="cover"
-            recyclingKey={`discover-${name}-${photoIndex}`}
+            recyclingKey={`${String((user as any)?._id || "candidate")}-${effIndex}`}
+            fallbackSource={DEFAULT_AVATAR}
           />
 
           {photoCount > 1 && (
             <View style={st.photoIndicators}>
-              {(user as any).photos.map((_: unknown, i: number) => (
+              {safePhotos.map((_, i) => (
                 <View
                   key={i}
-                  style={[st.photoDot, i === photoIndex && st.photoDotActive]}
+                  style={[st.photoDot, i === effIndex && st.photoDotActive]}
                 />
               ))}
             </View>
@@ -160,7 +179,9 @@ export default function ProfileCard({
 
           <View style={st.infoOverlay}>
             <View style={st.nameRow}>
-              <Text style={st.candidateName}>{name}</Text>
+              <Text style={st.candidateName} numberOfLines={1}>
+                {name}
+              </Text>
               {(user as any).isVerified && (
                 <Ionicons
                   name="checkmark-circle"
@@ -173,7 +194,9 @@ export default function ProfileCard({
 
             <View style={st.locationRow}>
               <Ionicons name="location-sharp" size={14} color={colors.white} />
-              <Text style={st.locationText}>{city}</Text>
+              <Text style={st.locationText} numberOfLines={1}>
+                {city}
+              </Text>
               <Text style={st.bullet}>•</Text>
               <Text style={st.occupationText} numberOfLines={1}>
                 {occupation}
@@ -183,7 +206,9 @@ export default function ProfileCard({
             <View style={st.tagStrip}>
               {!!caste && (
                 <View style={st.badge}>
-                  <Text style={st.badgeText}>{caste}</Text>
+                  <Text style={st.badgeText} numberOfLines={1}>
+                    {caste}
+                  </Text>
                 </View>
               )}
 
@@ -194,7 +219,10 @@ export default function ProfileCard({
                     { backgroundColor: "rgba(236,72,153,0.15)" },
                   ]}
                 >
-                  <Text style={[st.badgeText, { color: "#f472b6" }]}>
+                  <Text
+                    style={[st.badgeText, { color: "#f472b6" }]}
+                    numberOfLines={1}
+                  >
                     {rashi}
                   </Text>
                 </View>
@@ -207,7 +235,10 @@ export default function ProfileCard({
                     { backgroundColor: "rgba(245,158,11,0.15)" },
                   ]}
                 >
-                  <Text style={[st.badgeText, { color: "#fbbf24" }]}>
+                  <Text
+                    style={[st.badgeText, { color: "#fbbf24" }]}
+                    numberOfLines={1}
+                  >
                     {gotra}
                   </Text>
                 </View>
@@ -354,7 +385,12 @@ const st = StyleSheet.create({
   },
   infoOverlay: { position: "absolute", bottom: 12, left: 14, right: 14 },
   nameRow: { flexDirection: "row", alignItems: "center" },
-  candidateName: { fontSize: 22, fontWeight: "900", color: colors.white },
+  candidateName: {
+    fontSize: 22,
+    fontWeight: "900",
+    color: colors.white,
+    flexShrink: 1,
+  },
   locationRow: { flexDirection: "row", alignItems: "center", marginTop: 4 },
   locationText: { fontSize: 12, color: colors.white, marginLeft: 4 },
   bullet: { color: "rgba(255,255,255,0.6)", marginHorizontal: 6 },
@@ -365,6 +401,7 @@ const st = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.chip,
+    maxWidth: 120,
   },
   badgeText: { color: colors.white, fontSize: 10, fontWeight: "700" },
   biodataBar: {

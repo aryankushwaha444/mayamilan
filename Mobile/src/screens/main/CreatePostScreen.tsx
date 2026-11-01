@@ -15,6 +15,7 @@ import { colors } from "../../theme";
 import { useAlert } from "../../context/AlertContext";
 import CreatePostForm, {
   ComposerPayload,
+  cleanPostBody,
 } from "../../components/feed/CreatePostForm";
 import { createFeedPost } from "../../api/posts";
 import { cleanText } from "../../components/feed/types";
@@ -25,7 +26,7 @@ export default function CreatePostScreen() {
   const toast = useAlert();
 
   const handleSubmit = async ({ content, files }: ComposerPayload) => {
-    const text = cleanText(content, 2000);
+    const text = cleanPostBody(content, 2000); // preserve newlines (web parity)
     if (!text && files.length === 0) return;
     try {
       // multipart now (matches web createPost): content + image FILES under field "images".

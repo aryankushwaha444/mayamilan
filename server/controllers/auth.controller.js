@@ -10,7 +10,7 @@ import Like from "../models/Like.js";
 import Conversation from "../models/Conversation.js";
 import Notification from "../models/Notification.js";
 import { getIO } from "../sockets/socket.js";
-import { OAuth2Client } from 'google-auth-library';
+import { OAuth2Client } from "google-auth-library";
 import {
   generateOTP,
   saveOTP,
@@ -58,7 +58,7 @@ const MAX_REACTIVATION_ATTEMPTS = 3;
 const OTP_VERIFIED_TTL_SECONDS = 600;
 const MAX_SESSIONS_PER_USER = parseInt(
   process.env.MAX_SESSIONS_PER_USER || "10",
-  10
+  10,
 );
 
 const SIGNATURE_ENFORCE = process.env.SIGNATURE_ENFORCE === "1";
@@ -66,7 +66,7 @@ const API_SECRET = process.env.API_SECRET;
 
 if (SIGNATURE_ENFORCE && (!API_SECRET || String(API_SECRET).length < 32)) {
   throw new Error(
-    "API_SECRET must be at least 32 characters when SIGNATURE_ENFORCE=1"
+    "API_SECRET must be at least 32 characters when SIGNATURE_ENFORCE=1",
   );
 }
 
@@ -160,7 +160,7 @@ const handleTwofaFailed = async (userId) => {
         twofaLockoutKey(userId),
         String(until),
         "EX",
-        TWOFA_LOCKOUT_MIN * 60
+        TWOFA_LOCKOUT_MIN * 60,
       );
       await redis.del(twofaAttemptsKey(userId));
     }
@@ -176,7 +176,7 @@ const handleTwofaFailed = async (userId) => {
 
   if (attempts >= TWOFA_MAX_FAILED) {
     set.twoFactorLockoutUntil = new Date(
-      Date.now() + TWOFA_LOCKOUT_MIN * 60 * 1000
+      Date.now() + TWOFA_LOCKOUT_MIN * 60 * 1000,
     );
     set.twoFactorFailedAttempts = 0;
   }
@@ -193,21 +193,24 @@ const clearTwofaFailed = async (userId) => {
 
   await User.updateOne(
     { _id: userId },
-    { $set: { twoFactorFailedAttempts: 0, twoFactorLockoutUntil: null } }
+    { $set: { twoFactorFailedAttempts: 0, twoFactorLockoutUntil: null } },
   );
 };
 
 // SECURITY: Login attempt tracking (login map only; register must not touch this).
 const loginAttempts = new Map();
 
-setInterval(() => {
-  const now = Date.now();
-  for (const [email, data] of loginAttempts.entries()) {
-    if (now - data.lastAttempt > 15 * 60 * 1000) {
-      loginAttempts.delete(email);
+setInterval(
+  () => {
+    const now = Date.now();
+    for (const [email, data] of loginAttempts.entries()) {
+      if (now - data.lastAttempt > 15 * 60 * 1000) {
+        loginAttempts.delete(email);
+      }
     }
-  }
-}, 5 * 60 * 1000).unref?.();
+  },
+  5 * 60 * 1000,
+).unref?.();
 
 // ═══════════════════════════════════════════
 // HELPERS
@@ -259,7 +262,7 @@ const trackLoginAttempt = (email, success) => {
   if (attempts.count >= 5) {
     const lockoutDuration = Math.min(
       Math.pow(2, attempts.count - 5) * 60 * 1000,
-      24 * 60 * 60 * 1000
+      24 * 60 * 60 * 1000,
     );
     attempts.lockedUntil = Date.now() + lockoutDuration;
   }
@@ -373,7 +376,7 @@ const createSessionAndTokens = async (user, req, res) => {
 
     await RefreshToken.updateMany(
       { _id: { $in: oldestSessions.map((s) => s._id) } },
-      { revokedAt: new Date(), revokeReason: "manual_logout" }
+      { revokedAt: new Date(), revokeReason: "manual_logout" },
     );
 
     await logAudit(req, "session_limit_exceeded", {
@@ -385,7 +388,7 @@ const createSessionAndTokens = async (user, req, res) => {
 
   const { session, refreshToken, signingKey } = await upsertSessionForUser(
     user,
-    req
+    req,
   );
 
   res.cookie("refreshToken", refreshToken, {
@@ -477,7 +480,7 @@ export const register = async (req, res, next) => {
 
     const isHuman = await verifyTurnstile(
       validation.data.turnstileToken,
-      req.ip
+      req.ip,
     );
     if (!isHuman) {
       await logAudit(req, "registration_blocked", {
@@ -573,7 +576,7 @@ export const register = async (req, res, next) => {
     const { accessToken, signingKey } = await createSessionAndTokens(
       user,
       req,
-      res
+      res,
     );
 
     await logAudit(req, "account_created", {
@@ -616,7 +619,7 @@ export const login = async (req, res, next) => {
 
     const isHuman = await verifyTurnstile(
       validation.data.turnstileToken,
-      req.ip
+      req.ip,
     );
     if (!isHuman) {
       await logAudit(req, "login_blocked", {
@@ -693,7 +696,7 @@ export const login = async (req, res, next) => {
 
       const attemptsRemaining = MAX_REACTIVATION_ATTEMPTS - currentAttempts;
       const daysRemaining = Math.ceil(
-        (user.scheduledDeletionAt - now) / (1000 * 60 * 60 * 24)
+        (user.scheduledDeletionAt - now) / (1000 * 60 * 60 * 24),
       );
 
       if (user.oauthProvider && user.oauthProvider !== "local") {
@@ -724,7 +727,7 @@ export const login = async (req, res, next) => {
 
       await User.updateOne(
         { _id: user._id },
-        { $inc: { reactivationAttempts: 1 } }
+        { $inc: { reactivationAttempts: 1 } },
       );
 
       await logAudit(req, "login_deactivated", {
@@ -789,11 +792,11 @@ export const login = async (req, res, next) => {
     const { accessToken, signingKey } = await createSessionAndTokens(
       user,
       req,
-      res
+      res,
     );
     const { currentIp, currentCountry, geo } = await detectSuspiciousLogin(
       req,
-      user
+      user,
     );
 
     await logAudit(req, "login_success", {
@@ -820,14 +823,20 @@ export const login = async (req, res, next) => {
 // MOBILE GOOGLE LOGIN (Receives idToken directly)
 // ═══════════════════════════════════════════
 
-const googleClient = new OAuth2Client(process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID);
+const googleClient = new OAuth2Client(
+  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+);
 
 export const mobileGoogleLogin = async (req, res, next) => {
   try {
     const { idToken } = req.body;
 
+    // 🔒 Strict string guard: blocks {"$ne":...} operator injection into
+    // verifyIdToken / User.findOne({email}). A legit RN client always sends a string.
     if (!idToken || typeof idToken !== "string") {
-      return res.status(400).json({ success: false, message: "ID token is required" });
+      return res
+        .status(400)
+        .json({ success: false, message: "ID token is required" });
     }
 
     // 1. Verify the token with Google
@@ -837,41 +846,221 @@ export const mobileGoogleLogin = async (req, res, next) => {
     });
 
     const payload = ticket.getPayload();
-    const { sub: googleId, email, name, picture } = payload;
+    const oauthId = payload?.sub;
+    const email = payload?.email;
+    const name = payload?.name;
+    const picture = payload?.picture;
 
-    // 2. Find or create user in MongoDB
-    let user = await User.findOne({ email });
+    // 🔒 An email-less / sub-less Google payload must never create or match a bogus
+    //    account (parity with passport.js "Google account has no verified email").
+    if (!oauthId || !email) {
+      await logAudit(req, "login_failed", {
+        reason: "google_payload_incomplete",
+      });
+      return res
+        .status(401)
+        .json({
+          success: false,
+          message: "Invalid Google token or login failed",
+        });
+    }
+
+    // 2. Find or create user in MongoDB.
+    //    Use oauthId, not googleId, because User.js stores the Google subject under oauthId.
+    let user = await User.findOne({
+      $or: [{ email }, { oauthId, oauthProvider: "google" }],
+    });
 
     if (!user) {
-      // ✅ ESSENTIAL FIX: Your User.js model requires 'gender' and 'relationshipGoal'. 
-      // Google does not provide these, so we must provide safe defaults to prevent a 500 Mongoose ValidationError.
-      user = await User.create({
-        name: name || "Google User",
-        email,
-        googleId,
-        photos: picture ? [{ url: picture, isPrimary: true }] : [],
-        isVerified: true,
-        oauthProvider: "google",
-        gender: "prefer-not-to-say", 
-        relationshipGoal: "not-sure"
-      });
-    } else {
-      // Link Google ID to existing local account if not already set
-      if (!user.googleId) {
-        user.googleId = googleId;
-        user.oauthProvider = "google";
-        if (!user.isVerified) user.isVerified = true;
-        await user.save();
+      // 🔒 Validate the Google picture URL with a DOT-BOUNDARY allowlist (mirrors
+      //    passport.validatePhotoUrl but fixes its loose endsWith, which would accept
+      //    "evilgoogle.com"). The render gate (resolveSafeMediaUrl) is the primary
+      //    defense; this stops a hostile URL from being persisted and later leaking
+      //    through exportUserData (returns photos[].url raw) or /me.
+      let safePhoto = null;
+      if (typeof picture === "string" && picture) {
+        try {
+          const pu = new URL(picture);
+          const allowed = [
+            "lh3.googleusercontent.com",
+            "googleusercontent.com",
+            "google.com",
+          ];
+          if (
+            pu.protocol === "https:" &&
+            allowed.some(
+              (d) => pu.hostname === d || pu.hostname.endsWith("." + d),
+            )
+          ) {
+            safePhoto = picture;
+          }
+        } catch {}
+      }
+
+      try {
+        user = await User.create({
+          name: name || "Google User",
+          email,
+          oauthId,
+          photos: safePhoto ? [{ url: safePhoto, isPrimary: true }] : [],
+          isVerified: true,
+          oauthProvider: "google",
+          // gender / relationshipGoal are REQUIRED by User.js; Google supplies neither,
+          // so safe defaults prevent a 500 ValidationError (matches the web create path).
+          gender: "prefer-not-to-say",
+          dateOfBirth: null,
+          relationshipGoal: "not-sure",
+        });
+      } catch (createError) {
+        // Race-safe duplicate handling, mirroring passport.js.
+        if (createError?.code === 11000) {
+          user = await User.findOne({ email });
+          if (!user) throw createError;
+        } else {
+          throw createError;
+        }
       }
     }
 
-    // 3. Security checks
-    if (!user.isActive) {
-      return res.status(403).json({ success: false, message: "Your account is inactive" });
+    // 3. Security checks BEFORE any profile mutation / Google linking.
+    //    Order matches web (passport.js + the /google/callback): deletedAt -> isBanned
+    //    -> emailBlockedUntil -> isActive. The old handler checked ONLY isActive, so a
+    //    deactivated Google account dead-ended (no offer) and, when isActive stayed
+    //    true, FELL THROUGH to createSessionAndTokens = a LIVE SESSION to a hidden
+    //    in-grace account (security/privacy hole + bypassed the 3-attempt cap).
+    if (user.deletedAt) {
+      const now = new Date();
+
+      // Past grace or missing schedule -> terminal, no offer (parity: web 410 /
+      // callback account_permanently_deleted).
+      if (
+        !user.scheduledDeletionAt ||
+        now > new Date(user.scheduledDeletionAt)
+      ) {
+        await logAudit(req, "mobile_login_failed", {
+          email: user.email,
+          userId: user._id,
+          provider: "google",
+          reason: "grace_period_expired",
+        });
+        return res.status(410).json({
+          success: false,
+          message: "Your account has been permanently deleted.",
+          deleted: true,
+        });
+      }
+
+      const currentAttempts = Number(user.reactivationAttempts) || 0;
+
+      // Exhausted budget -> terminal blocked, no offer (parity: web 403 blocked).
+      if (currentAttempts >= MAX_REACTIVATION_ATTEMPTS) {
+        await logAudit(req, "mobile_login_blocked", {
+          email: user.email,
+          userId: user._id,
+          provider: "google",
+          reason: "max_reactivation_attempts",
+        });
+        return res.status(403).json({
+          success: false,
+          message: "Too many reactivation attempts.",
+          deactivated: true,
+          blocked: true,
+        });
+      }
+
+      const attemptsRemaining = MAX_REACTIVATION_ATTEMPTS - currentAttempts;
+      const daysRemaining = Math.max(
+        1,
+        Math.ceil(
+          (new Date(user.scheduledDeletionAt) - now) / (1000 * 60 * 60 * 24),
+        ),
+      );
+
+      // Consume one attempt on every MINT (parity: web password branch $inc and the
+      // callback $inc), so the 3-attempt cap is consistent across all channels and
+      // cannot be farmed for unlimited offers.
+      await User.updateOne(
+        { _id: user._id },
+        { $inc: { reactivationAttempts: 1 } },
+      );
+
+      await logAudit(req, "login_deactivated", {
+        email: user.email,
+        userId: user._id,
+        provider: "google",
+        daysRemaining,
+      });
+
+      // 403 + canReactivate + token IN BODY. Mobile flow: AuthContext.loginWithGoogle
+      // -> normalizeAuthError allowlist attaches the offer -> LoginScreen.classifyLoginError
+      // opens ReactivateModal -> AuthContext.reactivate -> reactivateAccount POSTs
+      // { reactivationToken } -> server reactivateAccount reads cookie||body. No client
+      // fabrication: this is the SAME mint the web password branch already uses, now
+      // certified HS256 / 64-char-secret / aud+pinned / type-bound / 10m by generateToken.js.
+      return res.status(403).json({
+        success: false,
+        message: `Your account is deactivated. It will be permanently deleted in ${daysRemaining} days.`,
+        deactivated: true,
+        canReactivate: true,
+        daysRemaining,
+        attemptsRemaining,
+        userId: user._id,
+        reactivationToken: generateReactivationToken(user._id.toString()),
+      });
     }
 
-    // 4. Generate JWT and session (uses your existing secure helper)
-    const { accessToken, signingKey } = await createSessionAndTokens(user, req, res);
+    // Web OAuth enforces banned accounts in passport.js; the old mobile handler skipped it.
+    if (user.isBanned) {
+      await logAudit(req, "mobile_login_blocked", {
+        email: user.email,
+        userId: user._id,
+        provider: "google",
+        reason: "banned",
+      });
+      return res
+        .status(403)
+        .json({ success: false, message: "Your account is inactive" });
+    }
+
+    // Web OAuth callback enforces temporary email blocks; the old mobile handler skipped it.
+    if (user.emailBlockedUntil && user.emailBlockedUntil > new Date()) {
+      await logAudit(req, "mobile_login_blocked", {
+        email: user.email,
+        userId: user._id,
+        provider: "google",
+        reason: "email_blocked",
+        blockedUntil: user.emailBlockedUntil,
+      });
+      return res.status(403).json({
+        success: false,
+        message: "This email is temporarily blocked.",
+        blocked: true,
+        blockedUntil: user.emailBlockedUntil,
+      });
+    }
+
+    // Non-deleted inactive/disabled account (distinct from the grace/deletedAt case).
+    if (!user.isActive) {
+      return res
+        .status(403)
+        .json({ success: false, message: "Your account is inactive" });
+    }
+
+    // 4. Link Google to an existing local account ONLY after the account is confirmed usable.
+    //    Use oauthId because User.js stores the Google subject there.
+    if (!user.oauthId) {
+      user.oauthId = oauthId;
+      user.oauthProvider = "google";
+      if (!user.isVerified) user.isVerified = true;
+      await user.save();
+    }
+
+    // 5. Generate JWT and session using the existing secure helper.
+    const { accessToken, signingKey } = await createSessionAndTokens(
+      user,
+      req,
+      res,
+    );
 
     await logAudit(req, "login_success", {
       email: user.email,
@@ -879,7 +1068,7 @@ export const mobileGoogleLogin = async (req, res, next) => {
       provider: "google",
     });
 
-    // 5. Send success response to mobile app
+    // 6. Send success response to mobile app.
     res.status(200).json({
       success: true,
       message: "Login successful",
@@ -893,7 +1082,12 @@ export const mobileGoogleLogin = async (req, res, next) => {
       reason: "google_token_invalid",
       error: error.message,
     });
-    res.status(401).json({ success: false, message: "Invalid Google token or login failed" });
+    res
+      .status(401)
+      .json({
+        success: false,
+        message: "Invalid Google token or login failed",
+      });
   }
 };
 
@@ -993,7 +1187,7 @@ export const refreshAccessToken = async (req, res, next) => {
       if (replay) {
         await RefreshToken.updateMany(
           { user: decoded.userId, revokedAt: null },
-          { revokedAt: new Date(), revokeReason: "replay_detected" }
+          { revokedAt: new Date(), revokeReason: "replay_detected" },
         );
         await logAudit(req, "token_replay_detected", {
           userId: decoded.userId,
@@ -1016,7 +1210,7 @@ export const refreshAccessToken = async (req, res, next) => {
     if (storedToken.expiresAt < new Date()) {
       await RefreshToken.updateOne(
         { _id: storedToken._id },
-        { revokedAt: new Date(), revokeReason: "manual_logout" }
+        { revokedAt: new Date(), revokeReason: "manual_logout" },
       );
       return res
         .status(401)
@@ -1039,7 +1233,7 @@ export const refreshAccessToken = async (req, res, next) => {
     ) {
       await RefreshToken.updateOne(
         { _id: storedToken._id },
-        { revokedAt: new Date(), revokeReason: "2fa_enabled" }
+        { revokedAt: new Date(), revokeReason: "2fa_enabled" },
       );
       return res.status(401).json({
         success: false,
@@ -1056,7 +1250,7 @@ export const refreshAccessToken = async (req, res, next) => {
       if (!currentFingerprint) {
         await RefreshToken.updateMany(
           { user: decoded.userId, revokedAt: null },
-          { revokedAt: new Date(), revokeReason: "device_mismatch" }
+          { revokedAt: new Date(), revokeReason: "device_mismatch" },
         );
         await logAudit(req, "device_mismatch_detected", {
           userId: decoded.userId,
@@ -1079,7 +1273,7 @@ export const refreshAccessToken = async (req, res, next) => {
       ) {
         await RefreshToken.updateMany(
           { user: decoded.userId, revokedAt: null },
-          { revokedAt: new Date(), revokeReason: "device_mismatch" }
+          { revokedAt: new Date(), revokeReason: "device_mismatch" },
         );
         await logAudit(req, "device_mismatch_detected", {
           userId: decoded.userId,
@@ -1124,7 +1318,7 @@ export const refreshAccessToken = async (req, res, next) => {
 
     const newAccessToken = generateAccessToken(
       user._id.toString(),
-      storedToken._id
+      storedToken._id,
     );
 
     res.status(200).json({
@@ -1175,11 +1369,11 @@ const restoreMatchesForReactivatedUser = async (userId, req) => {
 
     await Match.updateOne(
       { _id: m._id },
-      { $set: { isActive: true, unmatchedAt: null, unmatchedBy: null } }
+      { $set: { isActive: true, unmatchedAt: null, unmatchedBy: null } },
     );
 
     const participants = [me, other].sort((x, y) =>
-      x.toString().localeCompare(y.toString())
+      x.toString().localeCompare(y.toString()),
     );
 
     const conv = await Conversation.findOne({
@@ -1202,11 +1396,11 @@ const restoreMatchesForReactivatedUser = async (userId, req) => {
       if (
         Array.isArray(conv.hiddenBy) &&
         conv.hiddenBy.some(
-          (id) => id.toString() === meStr || id.toString() === otherStr
+          (id) => id.toString() === meStr || id.toString() === otherStr,
         )
       ) {
         conv.hiddenBy = conv.hiddenBy.filter(
-          (id) => id.toString() !== meStr && id.toString() !== otherStr
+          (id) => id.toString() !== meStr && id.toString() !== otherStr,
         );
         changed = true;
       }
@@ -1219,7 +1413,7 @@ const restoreMatchesForReactivatedUser = async (userId, req) => {
       ) {
         await Match.updateOne(
           { _id: m._id },
-          { $set: { conversation: conv._id } }
+          { $set: { conversation: conv._id } },
         );
       }
     }
@@ -1334,7 +1528,7 @@ export const reactivateAccount = async (req, res, next) => {
           reactivationAttempts: 0,
           lastSeen: now,
         },
-      }
+      },
     );
 
     if (result.modifiedCount === 0) {
@@ -1351,7 +1545,7 @@ export const reactivateAccount = async (req, res, next) => {
     const { accessToken, signingKey } = await createSessionAndTokens(
       user,
       req,
-      res
+      res,
     );
 
     try {
@@ -1365,7 +1559,7 @@ export const reactivateAccount = async (req, res, next) => {
     } catch (restoreErr) {
       debugLog(
         "Match restore on reactivation failed:",
-        restoreErr?.message || String(restoreErr)
+        restoreErr?.message || String(restoreErr),
       );
     }
 
@@ -1474,7 +1668,7 @@ export const changePassword = async (req, res, next) => {
 
     await RefreshToken.updateMany(
       { user: user._id, revokedAt: null },
-      { revokedAt: new Date() }
+      { revokedAt: new Date() },
     );
 
     await logAudit(req, "password_changed", {
@@ -1603,7 +1797,7 @@ export const verifyOTPCode = async (req, res, next) => {
         emailVerifiedKey,
         "true",
         "EX",
-        OTP_VERIFIED_TTL_SECONDS
+        OTP_VERIFIED_TTL_SECONDS,
       );
       await logAudit(req, "email_verified_pre_registration", { email });
     }
@@ -1763,7 +1957,7 @@ export const resetPassword = async (req, res, next) => {
 
     await RefreshToken.updateMany(
       { user: user._id, revokedAt: null },
-      { revokedAt: new Date() }
+      { revokedAt: new Date() },
     );
 
     await logAudit(req, "password_reset_success", {
@@ -1916,7 +2110,7 @@ export const loginWith2FA = async (req, res, next) => {
     }
 
     const user = await User.findById(decoded.userId).select(
-      "+twoFactorSecret +twoFactorBackupCodes"
+      "+twoFactorSecret +twoFactorBackupCodes",
     );
 
     if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
@@ -1942,7 +2136,7 @@ export const loginWith2FA = async (req, res, next) => {
     if (!isValid) {
       const backupIndex = await verifyBackupCode(
         totpCode,
-        user.twoFactorBackupCodes
+        user.twoFactorBackupCodes,
       );
       if (backupIndex !== -1) {
         isValid = true;
@@ -1970,11 +2164,11 @@ export const loginWith2FA = async (req, res, next) => {
     const { accessToken, signingKey } = await createSessionAndTokens(
       user,
       req,
-      res
+      res,
     );
     const { currentIp, currentCountry, geo } = await detectSuspiciousLogin(
       req,
-      user
+      user,
     );
 
     await logAudit(req, "login_success", {
@@ -2026,7 +2220,7 @@ export const completeOAuth2FA = async (req, res, next) => {
     }
 
     const user = await User.findById(decoded.userId).select(
-      "+twoFactorSecret +twoFactorBackupCodes"
+      "+twoFactorSecret +twoFactorBackupCodes",
     );
 
     if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
@@ -2053,7 +2247,7 @@ export const completeOAuth2FA = async (req, res, next) => {
     if (!isValid) {
       const backupIndex = await verifyBackupCode(
         totpCode,
-        user.twoFactorBackupCodes
+        user.twoFactorBackupCodes,
       );
       if (backupIndex !== -1) {
         isValid = true;
@@ -2081,11 +2275,11 @@ export const completeOAuth2FA = async (req, res, next) => {
     const { accessToken, signingKey } = await createSessionAndTokens(
       user,
       req,
-      res
+      res,
     );
     const { currentIp, currentCountry, geo } = await detectSuspiciousLogin(
       req,
-      user
+      user,
     );
 
     await logAudit(req, "login_success", {

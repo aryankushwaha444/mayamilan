@@ -59,6 +59,8 @@ export interface NormalizedPost {
   likesCount: number;
   commentsCount: number;
   sharesCount: number;
+  savesCount: number; 
+  isMine: boolean;
   isLiked: boolean;
   isSaved: boolean;
   isEdited: boolean;

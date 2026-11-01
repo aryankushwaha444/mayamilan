@@ -1,4 +1,18 @@
 // src/components/feed/CommentItem.tsx
+//
+// Comment + nested replies. Web parity (client/src/components/CommentItem.jsx):
+// - real author avatar (RemoteImage + avatarDeliveryUrl), NOT a broken icon.
+// - live reply + cascade-delete socket handlers (new_reply / comment_deleted
+//   with removedIds[]), registered on TOP-LEVEL items only (replies live in the
+//   parent's local state), with refs to avoid stale closures.
+// - canDelete = isMine || isPostOwner  -> the comment's OWN author can delete it,
+//   and the POST OWNER can delete ANY comment AND any reply (isPostOwner is
+//   threaded down to replies below). Authorization itself is enforced SERVER-SIDE
+//   (post.routes.js + controller); this only controls button visibility.
+// SECURITY: ids ObjectId-guarded before any API/nav; reply text control-stripped
+// + length-capped; no raw URL rendered (avatar goes through the media gate via
+// authorAvatar -> avatarDeliveryUrl, same choke point as the feed images).
+
 import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
@@ -6,13 +20,17 @@ import {
   TouchableOpacity,
   TextInput,
   StyleSheet,
-  type ViewStyle, // ← needed by the extracted replyIndent helper
+  type ViewStyle,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
+
+import RemoteImage from "../common/RemoteImage";
+
 import { colors, brand } from "../../theme";
 import { useAuth } from "../../context/AuthContext";
 import { useAlert } from "../../context/AlertContext";
+import { useSocket } from "../../hooks/useSocket";
 import { ConfirmDialog } from "../ui";
 import {
   CommentNode,
@@ -31,7 +49,10 @@ import {
   addReply,
   deleteComment,
 } from "../../api/postComments";
-import { isObjectId } from "../../utils/media";
+import { isObjectId, avatarDeliveryUrl } from "../../utils/media";
+
+// depth-2 (src/components/feed/) => 3 hops to Mobile/assets
+const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
 
 interface Props {
   comment: CommentNode;
@@ -53,11 +74,12 @@ function CommentItemInner({
   const navigation = useNavigation<any>();
   const { user } = useAuth();
   const toast = useAlert();
+  const { socket } = useSocket();
   const currentUserId = user?._id ? String(user._id) : "";
 
   const [showPicker, setShowPicker] = useState(false);
   const [reactions, setReactions] = useState<Reaction[]>(
-    comment.reactionSummary || []
+    comment.reactionSummary || [],
   );
   const [reacting, setReacting] = useState(false);
   const [replying, setReplying] = useState(false);
@@ -68,6 +90,7 @@ function CommentItemInner({
   const [loadingReplies, setLoadingReplies] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // refs to avoid stale closures inside socket handlers (web parity)
   const repliesRef = useRef(replies);
   useEffect(() => {
     repliesRef.current = replies;
@@ -77,16 +100,74 @@ function CommentItemInner({
   const authorName = comment.author?.name || "Deleted User";
   const isMine =
     comment.isMine || (!!currentUserId && authorId === currentUserId);
+  // 🔒 comment AUTHOR can delete (isMine) OR the POST OWNER can delete any
+  // comment/reply (isPostOwner). Server still enforces authorization.
   const canDelete = isMine || isPostOwner;
   const canReply = !isReply && depth < MAX_REPLY_DEPTH;
+
+  const avatarSource = (() => {
+    const a = authorAvatar(comment.author) as any;
+    if (a && typeof a.uri === "string") {
+      const d = avatarDeliveryUrl(a.uri);
+      return d ? { uri: d } : a;
+    }
+    return typeof a === "number" ? a : DEFAULT_AVATAR;
+  })();
 
   const openAuthor = useCallback(() => {
     if (isObjectId(authorId))
       navigation.navigate("UserProfile", { userId: authorId });
   }, [authorId, navigation]);
 
-  // Optimistic reaction toggle, reverted on error (web parity). Emoji comes from the
-  // SERVER enum list => a pick can never 400 on enum validation.
+  // 🔒 Live replies + cascade delete (web CommentItem parity). TOP-LEVEL only:
+  // a reply's events are owned by its parent's local state.
+  useEffect(() => {
+    if (!socket || isReply) return;
+
+    const handleNewReply = ({ postId: pid, parentCommentId, reply }: any) => {
+      if (pid !== postId || parentCommentId !== comment._id) return;
+      const nr = normalizeComment(reply);
+      if (!nr || !nr._id) return;
+      const cur = repliesRef.current;
+      if (cur.some((r) => r._id === nr._id)) return; // dedupe
+      const enriched: CommentNode = {
+        ...nr,
+        isMine:
+          !!currentUserId && String(nr.author?._id ?? "") === currentUserId,
+      };
+      // only materialize into the open thread if it's already loaded (web parity)
+      if (cur.length > 0) {
+        setReplies((prev) =>
+          prev.some((r) => r._id === enriched._id) ? prev : [...prev, enriched],
+        );
+      }
+      setRepliesCount((c) => c + 1);
+    };
+
+    const handleCommentDeleted = ({ postId: pid, removedIds }: any) => {
+      if (pid !== postId) return;
+      const ids: string[] = Array.isArray(removedIds)
+        ? removedIds.filter((x: unknown) => typeof x === "string" && x)
+        : [];
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const cur = repliesRef.current;
+      const removedHere = cur.filter((r) => idSet.has(r._id));
+      if (removedHere.length === 0) return;
+      setReplies((prev) => prev.filter((r) => !idSet.has(r._id)));
+      setRepliesCount((c) => Math.max(0, c - removedHere.length));
+    };
+
+    socket.on("new_reply", handleNewReply);
+    socket.on("comment_deleted", handleCommentDeleted);
+    return () => {
+      socket.off("new_reply", handleNewReply);
+      socket.off("comment_deleted", handleCommentDeleted);
+    };
+  }, [socket, isReply, postId, comment._id, currentUserId]);
+
+  // Optimistic reaction toggle, reverted on error (web parity). Emoji comes from
+  // the SERVER enum list (Comment.js ALLOWED_EMOJIS) => can never 400 on enum.
   const handleReact = useCallback(
     async (emoji: string) => {
       setShowPicker(false);
@@ -101,12 +182,12 @@ function CommentItemInner({
             : prev.map((r) =>
                 r.emoji === emoji
                   ? { ...r, count: r.count - 1, reactedByMe: false }
-                  : r
+                  : r,
               )
           : prev.map((r) =>
               r.emoji === emoji
                 ? { ...r, count: r.count + 1, reactedByMe: true }
-                : r
+                : r,
             );
       } else {
         next = [...prev, { emoji, count: 1, reactedByMe: true }];
@@ -123,7 +204,7 @@ function CommentItemInner({
         setReacting(false);
       }
     },
-    [reactions, reacting, comment._id, toast]
+    [reactions, reacting, comment._id, toast],
   );
 
   const toggleReplies = useCallback(async () => {
@@ -134,7 +215,7 @@ function CommentItemInner({
         setReplies(
           (res.replies || [])
             .map(normalizeComment)
-            .filter(Boolean) as CommentNode[]
+            .filter(Boolean) as CommentNode[],
         );
       } catch {
         toast.error("Failed to load replies");
@@ -147,12 +228,15 @@ function CommentItemInner({
   const submitReply = useCallback(async () => {
     const text = cleanText(replyText, MAX_REPLY_LEN);
     if (!text) return;
-    const tempId = `temp-${Date.now()}`;
+    // random suffix -> no same-ms tempId collision (duplicate React keys)
+    const tempId = `temp-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
     const optimistic: CommentNode = {
       _id: tempId,
       author: {
         _id: currentUserId || undefined,
-        name: user?.name || "You",
+        name: cleanText(user?.name, 60) || "You",
         photos: (user as any)?.photos,
       },
       content: text,
@@ -173,7 +257,7 @@ function CommentItemInner({
       const res = await addReply(postId, comment._id, text);
       const real = normalizeComment(res.reply);
       setReplies((p) =>
-        p.map((r) => (r._id === tempId ? real || optimistic : r))
+        p.map((r) => (r._id === tempId ? real || optimistic : r)),
       );
       if (Number.isFinite(res.repliesCount)) setRepliesCount(res.repliesCount);
       toast.success("Reply added");
@@ -213,12 +297,11 @@ function CommentItemInner({
         disabled={!isObjectId(authorId)}
         hitSlop={6}
       >
-        <Ionicons
-          source={undefined as any}
-          name="person-circle-outline"
-          size={34}
-          color={colors.subtext}
-          style={st.avatarFallbackIcon}
+        <RemoteImage
+          source={avatarSource as any}
+          style={st.avatar}
+          resizeMode="cover"
+          fallbackSource={DEFAULT_AVATAR}
         />
       </TouchableOpacity>
 
@@ -239,8 +322,6 @@ function CommentItemInner({
           <Text style={st.body}>{comment.content}</Text>
 
           {reactions.length > 0 && (
-            // was accessibilityRole="group" (ARIA-only, not in RN's union) ->
-            // plain labeled container; the chips inside remain real buttons.
             <View style={st.chips} accessibilityLabel="Reactions">
               {reactions.map((r) => (
                 <TouchableOpacity
@@ -286,10 +367,10 @@ function CommentItemInner({
                 {loadingReplies
                   ? "Loading…"
                   : showReplies
-                  ? "Hide replies"
-                  : `View ${repliesCount} ${
-                      repliesCount === 1 ? "reply" : "replies"
-                    }`}
+                    ? "Hide replies"
+                    : `View ${repliesCount} ${
+                        repliesCount === 1 ? "reply" : "replies"
+                      }`}
               </Text>
             </TouchableOpacity>
           )}
@@ -305,8 +386,6 @@ function CommentItemInner({
         </View>
 
         {showPicker && (
-          // was "listbox"/"option" (ARIA-only) -> RN-native "menu"/"menuitem",
-          // which ARE in AccessibilityRole and give correct popover semantics.
           <View style={st.picker} accessibilityRole="menu">
             {ALLOWED_EMOJIS.map((e) => (
               <TouchableOpacity
@@ -391,17 +470,19 @@ function CommentItemInner({
 const CommentItem = memo(CommentItemInner);
 export default CommentItem;
 
-// ✅ Extracted OUT of StyleSheet.create: a function value cannot live in a
-//    registered stylesheet (its keys are typed ViewStyle|TextStyle|ImageStyle,
-//    i.e. non-callable). As a plain helper it returns a real ViewStyle.
+// plain helper (a function value cannot live in a registered StyleSheet)
 const replyIndent = (d: number): ViewStyle => ({
   marginLeft: Math.min(d * 12, 36),
 });
 
 const st = StyleSheet.create({
   item: { flexDirection: "row", gap: 8, marginBottom: 10 },
-  // replyIndent REMOVED from here (was the source of TS2349 x2 + TS2322)
-  avatarFallbackIcon: { width: 34, height: 34 },
+  avatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.inputFill,
+  },
   thread: { flex: 1, minWidth: 0 },
   bubble: {
     backgroundColor: colors.inputFill,

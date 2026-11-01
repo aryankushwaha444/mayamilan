@@ -26,7 +26,7 @@ if (!GOOGLE_CALLBACK_URL) {
 // ═══════════════════════════════════════════
 const ALLOWED_EMAIL_DOMAINS = process.env.ALLOWED_EMAIL_DOMAINS
   ? process.env.ALLOWED_EMAIL_DOMAINS.split(",").map((d) =>
-      d.trim().toLowerCase()
+      d.trim().toLowerCase(),
     )
   : null; // null means all domains allowed
 
@@ -56,9 +56,14 @@ const validatePhotoUrl = (url) => {
       "google.com",
     ];
 
-    if (!allowedDomains.some((domain) => parsed.hostname.endsWith(domain))) {
+    if (
+      !allowedDomains.some(
+        (domain) =>
+          parsed.hostname === domain || parsed.hostname.endsWith("." + domain),
+      )
+    ) {
       console.warn(
-        `⚠️ Blocked photo URL from untrusted domain: ${parsed.hostname}`
+        `⚠️ Blocked photo URL from untrusted domain: ${parsed.hostname}`,
       );
       return null;
     }
@@ -156,7 +161,7 @@ passport.use(
                 provider: "google",
                 email: profileData.email,
                 oauthId: profileData.oauthId,
-              }
+              },
             );
           } catch (createError) {
             if (createError.code === 11000) {
@@ -172,7 +177,7 @@ passport.use(
         if (user.deletedAt) {
           if (NODE_ENV === "development") {
             console.warn(
-              `OAuth attempt on deactivated account: ${profileData.email}`
+              `OAuth attempt on deactivated account: ${profileData.email}`,
             );
           }
 
@@ -182,7 +187,7 @@ passport.use(
             {
               provider: "google",
               email: profileData.email,
-            }
+            },
           );
 
           return done(null, user, { message: "account_deactivated" });
@@ -191,7 +196,7 @@ passport.use(
         if (user.isBanned) {
           if (NODE_ENV === "development") {
             console.warn(
-              `OAuth attempt on banned account: ${profileData.email}`
+              `OAuth attempt on banned account: ${profileData.email}`,
             );
           }
 
@@ -201,7 +206,7 @@ passport.use(
             {
               provider: "google",
               email: profileData.email,
-            }
+            },
           );
 
           return done(null, false, { message: "account_banned" });
@@ -210,7 +215,7 @@ passport.use(
         if (user.emailBlockedUntil && user.emailBlockedUntil > new Date()) {
           if (NODE_ENV === "development") {
             console.warn(
-              `OAuth attempt on email-blocked account: ${profileData.email}`
+              `OAuth attempt on email-blocked account: ${profileData.email}`,
             );
           }
 
@@ -220,7 +225,7 @@ passport.use(
             {
               provider: "google",
               email: profileData.email,
-            }
+            },
           );
 
           return done(null, false, { message: "email_blocked" });
@@ -240,7 +245,7 @@ passport.use(
             {
               provider: "google",
               email: profileData.email,
-            }
+            },
           );
         }
 
@@ -272,7 +277,7 @@ passport.use(
           {
             provider: "google",
             email: profileData.email,
-          }
+          },
         );
 
         return done(null, user);
@@ -289,8 +294,8 @@ passport.use(
 
         return done(error, null);
       }
-    }
-  )
+    },
+  ),
 );
 
 // SECURITY: Serialize user for session (if using sessions)
@@ -301,7 +306,7 @@ passport.serializeUser((user, done) => {
 passport.deserializeUser(async (id, done) => {
   try {
     const user = await User.findById(id).select(
-      "-password -refreshToken -twoFactorSecret"
+      "-password -refreshToken -twoFactorSecret",
     );
     done(null, user);
   } catch (error) {

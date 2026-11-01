@@ -11,12 +11,14 @@
 //  - returns an absolute URL only if the final host is trusted
 //
 // normalizeMediaUrl():
-//  - makes Cloudinary delivery iOS-safe by stripping ICC profile
-//  - only touches trusted Cloudinary URLs
+//  - PASS-THROUGH. It previously inserted Cloudinary `fl_strip_icc`, which the
+//    RemoteImage HEAD probe proved returns HTTP 400 for stored profile/post
+//    assets. The historical blank-image bug was the expo-image crossfade,
+//    fixed by transition={0} in RemoteImage — not an ICC problem.
 //
 // SECURITY:
 //  - never allows wildcard hosts
-//  - never allows unsplash.com
+//  - never allows unsplash.com (KB-proven BRZ7.GAMES casino PWA vector)
 //  - never allows arbitrary user-controlled hosts
 //  - http is allowed only for localhost in development
 
@@ -136,34 +138,62 @@ export function isObjectId(v: unknown): v is string {
   return typeof v === "string" && OBJECTID_RE.test(v);
 }
 
-// Normalize Cloudinary delivery so iOS decodes reliably.
-// - strips embedded ICC color profile, a known cause of blank RN <Image> on PNGs
-//   that browsers render fine
-// - preserves format/transparency
-// - only touches our trusted Cloudinary host; never rewrites an untrusted URL
+// Pass-through delivery normalizer.
+// Kept as an exported function so every call site (PostCard, ProfileCard,
+// ProfileScreen, UserProfileScreen) compiles unchanged, but it no longer
+// rewrites Cloudinary URLs: inserting `fl_strip_icc` produced HTTP 400 for
+// stored assets (verified via the RemoteImage HEAD probe).
 export function normalizeMediaUrl(url: string | null): string | null {
   if (!url) return null;
-
-  try {
-    const u = new URL(url);
-    const h = u.hostname.toLowerCase();
-
-    if (h === "res.cloudinary.com" || h.endsWith(".cloudinary.com")) {
-      if (
-        u.pathname.includes("/image/upload/") &&
-        !u.pathname.includes("fl_strip_icc")
-      ) {
-        u.pathname = u.pathname.replace(
-          "/image/upload/",
-          "/image/upload/fl_strip_icc/"
-        );
-      }
-
-      return u.toString();
-    }
-  } catch {
-    return url;
-  }
-
   return url;
+}
+
+
+// ── Mobile delivery: PIN f_webp (never f_auto) ─────────────────────────────
+// f_auto negotiates via the Accept header. Browsers advertise webp/avif and get
+// re-encoded (clean) bytes; React Native sends Accept: image/* and, when the
+// c_limit transform is a no-op (asset already < requested size), Cloudinary
+// returns the ORIGINAL bytes — whose embedded ICC profile iOS ImageIO silently
+// fails to decode (blank box, no onError). Pinning f_webp forces a server-side
+// re-encode for EVERY asset, independent of Accept. Web keeps f_auto (fine).
+
+const alreadyTransformed = (url: string): boolean =>
+  /\/upload\/(?:v\d+\/)?(?:[^/]*,)?[whcfg]_/.test(url);
+
+function cloudinaryRewrite(url: string, transforms: string): string {
+  if (!url.includes("res.cloudinary.com")) return url;
+  if (alreadyTransformed(url)) return url;
+  return url.replace("/upload/", `/upload/${transforms}/`);
+}
+
+// mobile postImg equivalent (web uses f_auto; mobile pins f_webp)
+export function postDeliveryUrl(url: string | null): string | null {
+  if (!url) return null;
+  return cloudinaryRewrite(url, "w_1000,h_1000,c_limit,q_auto,f_webp");
+}
+
+export function avatarDeliveryUrl(url: string | null): string | null {
+  if (!url) return null;
+  return cloudinaryRewrite(url, "w_100,h_100,c_fill,q_auto,f_webp,g_face");
+}
+
+export function cardDeliveryUrl(url: string | null): string | null {
+  if (!url) return null;
+  return cloudinaryRewrite(url, "w_600,h_600,c_fill,q_auto,f_webp,g_face");
+}
+
+// Variant chain for RemoteImage: pinned webp first, then web-style f_auto,
+// then the original. First decodable variant wins.
+export function deliveryVariants(url: string): string[] {
+  const out: string[] = [];
+
+  const webp = postDeliveryUrl(url);
+  if (webp && webp !== url) out.push(webp);
+
+  const auto = cloudinaryRewrite(url, "w_1000,h_1000,c_limit,q_auto,f_auto");
+  if (auto && auto !== url && auto !== webp) out.push(auto);
+
+  out.push(url);
+
+  return Array.from(new Set(out.filter(Boolean))).slice(0, 3);
 }

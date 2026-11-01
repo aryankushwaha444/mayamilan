@@ -1,5 +1,5 @@
 // src/screens/main/DiscoverScreen.tsx
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -8,12 +8,12 @@ import {
   ActivityIndicator,
   TextInput,
   Alert,
-} from "react-native"; // Image / Modal / Dimensions removed (now unused at screen level)
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useNavigation } from "@react-navigation/native";
-import { colors, brand, radius } from "../../theme"; // cardShadow removed (moved into the components)
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
+import { colors, brand, radius } from "../../theme";
 import {
   getDiscoveryCandidates,
   likeCandidate,
@@ -30,7 +30,8 @@ export default function DiscoverScreen() {
   const [candidates, setCandidates] = useState<CandidateUser[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [photoIndex, setPhotoIndex] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // start true: no empty-state flash
+  const [error, setError] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [matchAlert, setMatchAlert] = useState<CandidateUser | null>(null);
   const [isProcessingLike, setIsProcessingLike] = useState(false);
@@ -39,15 +40,26 @@ export default function DiscoverScreen() {
   >("none");
   const [genderFilter, setGenderFilter] = useState<string>("all");
   const [cityFilter, setCityFilter] = useState<string>("");
-  const [minAge, setMinAge] = useState<string>("20");
-  const [maxAge, setMaxAge] = useState<string>("35");
+  const [minAge, setMinAge] = useState<string>("");
+  const [maxAge, setMaxAge] = useState<string>("");
 
   const fetchProfiles = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const queryParams: DiscoveryQuery = { page: 1, limit: 10 };
-      if (minAge) queryParams.minAge = Number(minAge);
-      if (maxAge) queryParams.maxAge = Number(maxAge);
+
+      const min = Number(minAge);
+      const max = Number(maxAge);
+
+      // Only send a bound when the user actually typed a sane value (18-100).
+      if (minAge.trim() && Number.isFinite(min) && min >= 18 && min <= 100) {
+        queryParams.minAge = Math.floor(min);
+      }
+      if (maxAge.trim() && Number.isFinite(max) && max >= 18 && max <= 100) {
+        queryParams.maxAge = Math.floor(max);
+      }
+
       if (genderFilter !== "all") queryParams.gender = genderFilter;
       if (cityFilter.trim()) queryParams.city = cityFilter.trim();
       const data = await getDiscoveryCandidates(queryParams);
@@ -59,9 +71,16 @@ export default function DiscoverScreen() {
         else if (firstUser.isLiked) setCurrentLikeState("liked");
         else setCurrentLikeState("none");
       } else setCurrentLikeState("none");
-    } catch (error) {
-      console.error("Failed to fetch discovery candidates:", error);
+    } catch (err: any) {
+      console.error("Failed to fetch discovery candidates:", err);
       setCandidates([]);
+      // Generic message; never leak internals. 401 here is now handled by the
+      // single-flight interceptor in client.ts, so this is a true network/5xx.
+      setError(
+        err?.response?.status === 429
+          ? "Too many requests. Please wait a moment and retry."
+          : "Could not load profiles. Check your connection and retry.",
+      );
     } finally {
       setLoading(false);
       setCurrentIndex(0);
@@ -69,9 +88,13 @@ export default function DiscoverScreen() {
     }
   }, [genderFilter, cityFilter, minAge, maxAge]);
 
-  useEffect(() => {
-    fetchProfiles();
-  }, [fetchProfiles]);
+  // Refetch on focus AND whenever filters change while focused.
+  // Replaces the old plain useEffect (which double-fetched on filter change).
+  useFocusEffect(
+    useCallback(() => {
+      fetchProfiles();
+    }, [fetchProfiles]),
+  );
 
   const current = candidates[currentIndex];
 
@@ -105,9 +128,9 @@ export default function DiscoverScreen() {
         const res = await likeCandidate(current._id);
         if (res?.matched) setMatchAlert(current);
       }
-    } catch (error: any) {
+    } catch (err: any) {
       setCurrentLikeState(previousState);
-      console.error("❌ Failed to toggle like:", error);
+      console.error("❌ Failed to toggle like:", err);
       Alert.alert("Update Failed", "Could not update database.");
     } finally {
       setIsProcessingLike(false);
@@ -118,7 +141,6 @@ export default function DiscoverScreen() {
     if (current) navigation.navigate("UserProfile", { userId: current._id });
   };
 
-  // photo carousel handlers — identical wrap logic to the inline arrows, now named + passed down
   const prevPhoto = () =>
     setPhotoIndex((p) => (p > 0 ? p - 1 : (current?.photos?.length ?? 1) - 1));
   const nextPhoto = () =>
@@ -144,6 +166,30 @@ export default function DiscoverScreen() {
           <Text style={styles.loadingText}>
             Loading matrimonial candidates...
           </Text>
+        </View>
+      </View>
+    );
+  }
+
+  // Distinct error state: a failed fetch must NOT masquerade as "no more profiles".
+  if (error) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top }]}>
+        <View style={styles.centerContainer}>
+          <Ionicons
+            name="cloud-offline-outline"
+            size={48}
+            color={colors.subtext}
+          />
+          <Text style={styles.noMoreTitle}>Couldn’t load profiles</Text>
+          <Text style={styles.noMoreSub}>{error}</Text>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => fetchProfiles()}
+          >
+            <Ionicons name="refresh" size={16} color={colors.white} />
+            <Text style={styles.refreshBtnText}>Retry</Text>
+          </TouchableOpacity>
         </View>
       </View>
     );
@@ -247,8 +293,8 @@ export default function DiscoverScreen() {
                       {g === "all"
                         ? "All"
                         : g === "female"
-                        ? "Brides"
-                        : "Grooms"}
+                          ? "Brides"
+                          : "Grooms"}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -271,7 +317,8 @@ export default function DiscoverScreen() {
             style={styles.applyFilterBtn}
             onPress={() => {
               setShowFilters(false);
-              fetchProfiles();
+              // fetchProfiles identity already changed with the filters, and
+              // useFocusEffect re-runs it while focused; this just closes the drawer.
             }}
           >
             <Text style={styles.applyFilterText}>Apply Filters</Text>
@@ -279,7 +326,6 @@ export default function DiscoverScreen() {
         </View>
       )}
 
-      {/* was the inline imageWrapper/biodata/actions block -> now the gated component */}
       <ProfileCard
         user={current}
         photoIndex={photoIndex}
@@ -294,7 +340,6 @@ export default function DiscoverScreen() {
         isProcessingLike={isProcessingLike}
       />
 
-      {/* was the inline celebration Modal -> now the component */}
       <MatchCard
         user={matchAlert}
         onClose={() => setMatchAlert(null)}
@@ -307,7 +352,6 @@ export default function DiscoverScreen() {
   );
 }
 
-// screen-level styles only (card*/celebration* moved into the components verbatim)
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.pageBg },
   header: {

@@ -7,6 +7,60 @@ import api from "../utils/api";
 import { useTurnstile } from "../hooks/useTurnstile";
 import HoneypotField from "../components/HoneypotField";
 
+function classifyLoginFailure(source, fallbackMessage = "Unable to login") {
+  const errorData =
+    source?.response?.data ||
+    source?.data ||
+    (source && typeof source === "object" && "success" in source
+      ? source
+      : null);
+  const statusCode = source?.response?.status || source?.status;
+
+  if (errorData?.signatureExpired || errorData?.signatureInvalid)
+    return { kind: "signature", message: errorData?.message };
+  if (errorData?.ipBlocked)
+    return {
+      kind: "ipBlocked",
+      message: errorData?.message || "Access denied.",
+    };
+  if (errorData?.requires2FA)
+    return { kind: "requires2FA", message: errorData?.message };
+  if (errorData?.botDetected)
+    return { kind: "botDetected", message: errorData?.message };
+
+  if (
+    (statusCode === 403 || errorData?.deactivated === true) &&
+    errorData?.canReactivate === true
+  )
+    return {
+      kind: "reactivate",
+      data: {
+        daysRemaining: errorData.daysRemaining,
+        attemptsRemaining: errorData.attemptsRemaining,
+        scheduledDeletionAt: errorData.scheduledDeletionAt,
+        reactivationToken: errorData.reactivationToken,
+      },
+    };
+
+  if (statusCode === 410 || errorData?.deleted === true)
+    return {
+      kind: "permanentlyDeleted",
+      message: errorData?.message || "Account permanently deleted",
+    };
+  if (errorData?.blocked === true)
+    return {
+      kind: "blocked",
+      message: errorData?.message || "Account blocked.",
+    };
+  if (errorData?.useGoogle === true)
+    return {
+      kind: "useGoogle",
+      message: errorData?.message || "Please continue with Google.",
+    };
+
+  return { kind: "generic", message: errorData?.message || fallbackMessage };
+}
+
 function Login() {
   const navigate = useNavigate();
   const { login, isAuthenticated, loading: authLoading } = useAuth();
@@ -22,13 +76,8 @@ function Login() {
 
   const [reactivateData, setReactivateData] = useState(null);
   const [reactivateLoading, setReactivateLoading] = useState(false);
-  const [pendingCredentials, setPendingCredentials] = useState(null);
   const [reactivateError, setReactivateError] = useState("");
   const [twoFaStep, setTwoFaStep] = useState(false);
-  // ✅ pending 2FA token now lives ONLY in an httpOnly cookie (set by the server on
-  // the login 401 / oauth callback). The page never holds it in state and never reads
-  // it from the URL -> no history/Referer/JS exposure. We only need to know WHICH
-  // verify endpoint to hit.
   const [isOAuth2FA, setIsOAuth2FA] = useState(false);
   const [totpCode, setTotpCode] = useState("");
   const [twoFaLoading, setTwoFaLoading] = useState(false);
@@ -44,9 +93,7 @@ function Login() {
     isEnabled: turnstileEnabled,
   } = useTurnstile();
 
-  // ✅ FIXED: Parse URL params ONCE on mount (empty dependency array prevents infinite loop)
   useEffect(() => {
-    // Read params directly from window.location (not useSearchParams)
     const params = new URLSearchParams(window.location.search);
 
     const reactivateFlag = params.get("reactivate");
@@ -55,20 +102,20 @@ function Login() {
     const attempts = params.get("attempts");
     const oauth2faFlag = params.get("oauth2fa");
     const errorParam = params.get("error");
+    const reasonParam = params.get("reason");
 
     console.log("🔍 Login page loaded with params:", {
       reactivate: reactivateFlag,
       oauth2fa: oauth2faFlag,
       error: errorParam,
+      reason: reasonParam,
       hasToken: !!reactivateToken,
     });
 
-    // Clean URL using window.history (doesn't trigger React Router re-render)
     const cleanUrl = () => {
       window.history.replaceState({}, document.title, "/login");
     };
 
-    // Handle OAuth 2FA (token is in the httpOnly cookie; URL carries only the flag)
     if (oauth2faFlag === "1") {
       console.log("🔐 OAuth 2FA flow detected");
       setIsOAuth2FA(true);
@@ -77,30 +124,30 @@ function Login() {
       return;
     }
 
-    // Handle Reactivation
-    if (reactivateFlag === "1" && reactivateToken) {
-      console.log("✅ Reactivation params detected!");
+    if (reactivateFlag === "1") {
+      console.log("✅ Reactivation flag detected (token may be in cookie).");
       console.log("📊 Reactivation data:", {
         days,
         attempts,
-        token: reactivateToken.substring(0, 30) + "...",
+        hasUrlToken: !!reactivateToken,
       });
 
       setReactivateData({
         daysRemaining: parseInt(days, 10) || 15,
         attemptsRemaining:
-          attempts !== null ? parseInt(attempts, 10) : undefined,
-        reactivationToken: reactivateToken,
+          attempts !== null && attempts !== ""
+            ? parseInt(attempts, 10)
+            : undefined,
+        reactivationToken: reactivateToken || "",
       });
 
       cleanUrl();
       return;
     }
 
-    // Handle error params
     if (errorParam === "account_permanently_deleted") {
       setError(
-        "Your account has been permanently deleted. Please create a new account."
+        "Your account has been permanently deleted. Please create a new account.",
       );
       toast.error("Account permanently deleted", "Error", 5000);
     } else if (errorParam === "too_many_attempts") {
@@ -112,14 +159,34 @@ function Login() {
     } else if (errorParam === "google_failed") {
       setError("Google sign-in failed. Please try again.");
       toast.error("Google sign-in failed", "Error", 5000);
+    } else if (errorParam === "account_inactive") {
+      setError("Your account is inactive. Please contact support.");
+      toast.error("Account inactive", "Error", 5000);
+    } else if (errorParam === "account_banned") {
+      setError("This account is banned. Please contact support.");
+      toast.error("Account banned", "Error", 5000);
+    } else if (
+      errorParam === "oauth_state" ||
+      errorParam === "no_user" ||
+      errorParam === "server_error"
+    ) {
+      setError("Google sign-in failed. Please try again.");
+      toast.error("Google sign-in failed", "Error", 5000);
+    } else if (errorParam) {
+      setError("Sign-in failed. Please try again.");
+      toast.error("Sign-in failed", "Error", 5000);
     }
 
-    if (errorParam) {
+    if (!errorParam && reasonParam) {
+      setError("Please sign in again.");
+      toast.error("Session ended", "Info", 4000);
+    }
+
+    if (errorParam || reasonParam) {
       cleanUrl();
     }
-  }, []); // ✅ EMPTY dependency array - runs only once on mount
+  }, []);
 
-  // ✅ Focus trap for reactivation modal
   useEffect(() => {
     if (!reactivateData) return;
 
@@ -131,13 +198,12 @@ function Login() {
     const handleKeyDown = (e) => {
       if (e.key === "Escape") {
         setReactivateData(null);
-        setPendingCredentials(null);
         setReactivateError("");
         return;
       }
       if (e.key === "Tab" && modalRef.current) {
         const focusable = modalRef.current.querySelectorAll(
-          'button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
         );
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
@@ -201,21 +267,69 @@ function Login() {
     "#16a34a",
   ];
 
+  const applyLoginFailure = (c, opts = {}) => {
+    const genericTitle = opts.genericTitle || "Error";
+    switch (c.kind) {
+      case "signature":
+        toast.warning(
+          "Request expired or invalid. Please refresh and try again.",
+          "Security",
+          5000,
+        );
+        window.location.reload();
+        return;
+      case "ipBlocked":
+        setError(c.message);
+        toast.error(c.message, "🚫 Access Denied", 8000);
+        resetTurnstile();
+        return;
+      case "requires2FA":
+        setIsOAuth2FA(false);
+        setTwoFaStep(true);
+        return;
+      case "botDetected":
+        setError("Security verification failed. Please refresh and try again.");
+        toast.error("Bot detection triggered", "Security", 5000);
+        resetTurnstile();
+        return;
+      case "reactivate":
+        setReactivateData(c.data);
+        setReactivateError("");
+        return;
+      case "permanentlyDeleted":
+        setError(
+          "Your account has been permanently deleted. Please create a new account.",
+        );
+        toast.error(c.message || "Account permanently deleted", "Error", 5000);
+        return;
+      case "blocked":
+        setError(c.message);
+        toast.error(c.message, "Account Blocked", 5000);
+        return;
+      case "useGoogle":
+        setError(c.message);
+        toast.info(c.message, "Info", 5000);
+        return;
+      default:
+        setError(c.message || "Unable to login");
+        toast.error(c.message || "Unable to login", genericTitle, 5000);
+        resetTurnstile();
+    }
+  };
+
   const handleReactivate = async () => {
     const token = reactivateData?.reactivationToken;
-    if (!token) {
-      setReactivateError(
-        "Link expired. Click 'Continue with Google' below to get a fresh one."
-      );
-      return;
-    }
-
     setReactivateLoading(true);
     setReactivateError("");
     try {
-      const { data } = await api.post("/auth/reactivate", {
-        reactivationToken: token,
-      });
+      const { data } = await api.post(
+        "/auth/reactivate",
+        token ? { reactivationToken: token } : {},
+      );
+
+      if (!data?.accessToken || !data?.user) {
+        throw new Error("Reactivation response missing session");
+      }
 
       localStorage.removeItem("accessToken");
       localStorage.removeItem("user");
@@ -224,11 +338,11 @@ function Login() {
 
       toast.success("Welcome back! Account reactivated. 🎉", "Success", 2000);
       window.location.replace(
-        data.user?.role === "admin" ? "/admin" : "/discover"
+        data.user?.role === "admin" ? "/admin" : "/discover",
       );
     } catch (err) {
       setReactivateError(
-        err.response?.data?.message || "Reactivation failed. Try again."
+        err.response?.data?.message || "Reactivation failed. Try again.",
       );
     } finally {
       setReactivateLoading(false);
@@ -263,96 +377,12 @@ function Login() {
         window.location.href =
           response.user?.role === "admin" ? "/admin" : "/discover";
       } else {
-        setError(response.message || "Login failed");
-        toast.error(response.message || "Login failed", "Login failed", 5000);
-        resetTurnstile();
+        applyLoginFailure(classifyLoginFailure(response, "Login failed"), {
+          genericTitle: "Login failed",
+        });
       }
     } catch (err) {
-      const errorData = err.response?.data || err.data || null;
-      const statusCode = err.response?.status || err.status;
-
-      if (errorData?.signatureExpired || errorData?.signatureInvalid) {
-        toast.warning(
-          "Request expired or invalid. Please refresh and try again.",
-          "Security",
-          5000
-        );
-        window.location.reload();
-        setLoading(false);
-        return;
-      }
-
-      if (errorData?.ipBlocked) {
-        setError(errorData.message);
-        toast.error(errorData.message, "🚫 Access Denied", 8000);
-        resetTurnstile();
-        setLoading(false);
-        return;
-      }
-
-      if (errorData?.requires2FA) {
-        // ✅ pending token is in the httpOnly cookie the server just set; we only
-        // flip to the 2FA step. No tempToken read from the body.
-        setIsOAuth2FA(false);
-        setTwoFaStep(true);
-        setLoading(false);
-        return;
-      }
-
-      if (errorData?.botDetected) {
-        setError("Security verification failed. Please refresh and try again.");
-        toast.error("Bot detection triggered", "Security", 5000);
-        resetTurnstile();
-        setLoading(false);
-        return;
-      }
-
-      if (
-        (statusCode === 403 || errorData?.deactivated === true) &&
-        errorData?.canReactivate === true
-      ) {
-        setReactivateData({
-          daysRemaining: errorData.daysRemaining,
-          attemptsRemaining: errorData.attemptsRemaining,
-          scheduledDeletionAt: errorData.scheduledDeletionAt,
-          reactivationToken: errorData.reactivationToken,
-        });
-        setPendingCredentials({ email, password });
-        setLoading(false);
-        return;
-      }
-
-      if (statusCode === 410 || errorData?.deleted === true) {
-        setError(
-          "Your account has been permanently deleted. Please create a new account."
-        );
-        toast.error(
-          errorData?.message || "Account permanently deleted",
-          "Error",
-          5000
-        );
-        setLoading(false);
-        return;
-      }
-
-      if (errorData?.blocked === true) {
-        setError(errorData.message);
-        toast.error(errorData.message, "Account Blocked", 5000);
-        setLoading(false);
-        return;
-      }
-
-      if (errorData?.useGoogle === true) {
-        setError(errorData.message);
-        toast.info(errorData.message, "Info", 5000);
-        setLoading(false);
-        return;
-      }
-
-      const msg = errorData?.message || "Unable to login";
-      setError(msg);
-      toast.error(msg, "Error", 5000);
-      resetTurnstile();
+      applyLoginFailure(classifyLoginFailure(err, "Unable to login"));
     } finally {
       setLoading(false);
     }
@@ -365,8 +395,6 @@ function Login() {
 
     try {
       const endpoint = isOAuth2FA ? "/auth/oauth/2fa" : "/auth/login/2fa";
-      // ✅ only the code travels in the body; the pending token rides in the httpOnly
-      // cookie (withCredentials:true), so it is never in the URL, history, or JS state.
       const { data } = await api.post(endpoint, {
         totpCode: totpCode.replace(/[-\s]/g, ""),
       });
@@ -376,6 +404,9 @@ function Login() {
         localStorage.setItem("user", JSON.stringify(data.user));
         window.location.href =
           data.user?.role === "admin" ? "/admin" : "/discover";
+      } else {
+        setError(data.message || "Invalid code");
+        setTotpCode("");
       }
     } catch (err) {
       const data = err.response?.data || {};
@@ -384,14 +415,13 @@ function Login() {
         toast.warning(
           "Request expired. Please refresh and try again.",
           "Security",
-          5000
+          5000,
         );
         window.location.reload();
         setTwoFaLoading(false);
         return;
       }
 
-      // 429 = lockout: surface the server message (with retryAfter) and stop.
       setError(data.message || "Invalid code");
       setTotpCode("");
     } finally {
@@ -735,7 +765,6 @@ function Login() {
           onClick={() => {
             if (!reactivateLoading) {
               setReactivateData(null);
-              setPendingCredentials(null);
               setReactivateError("");
             }
           }}
@@ -876,7 +905,6 @@ function Login() {
                 className="btn btn-link text-muted text-decoration-none w-100 py-2"
                 onClick={() => {
                   setReactivateData(null);
-                  setPendingCredentials(null);
                   setReactivateError("");
                 }}
                 disabled={reactivateLoading}

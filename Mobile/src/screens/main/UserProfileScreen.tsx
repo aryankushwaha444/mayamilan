@@ -188,7 +188,7 @@ export default function UserProfileScreen() {
           setIsMatched(true);
           Alert.alert(
             "It's a Match! 💕",
-            `You and ${displayName} liked each other!`
+            `You and ${displayName} liked each other!`,
           );
         }
       }
@@ -213,7 +213,7 @@ export default function UserProfileScreen() {
         res?.blocked ? "User Blocked 🚫" : "User Unblocked",
         res?.blocked
           ? `${displayName} has been blocked successfully.`
-          : `${displayName} has been unblocked.`
+          : `${displayName} has been unblocked.`,
       );
 
       setShowBlockConfirm(false);
@@ -228,7 +228,7 @@ export default function UserProfileScreen() {
     } catch (err: any) {
       Alert.alert(
         "Error",
-        err?.response?.data?.message || "Failed to update block status"
+        err?.response?.data?.message || "Failed to update block status",
       );
     } finally {
       setIsBlocking(false);
@@ -243,7 +243,7 @@ export default function UserProfileScreen() {
     if (cleanReport.length < 10) {
       Alert.alert(
         "Report Too Short",
-        `Please provide at least ${10 - cleanReport.length} more characters.`
+        `Please provide at least ${10 - cleanReport.length} more characters.`,
       );
       return;
     }
@@ -256,7 +256,7 @@ export default function UserProfileScreen() {
       Alert.alert(
         "Report Submitted",
         res?.message ||
-          "Thank you for your report. Our team will review it soon."
+          "Thank you for your report. Our team will review it soon.",
       );
 
       setShowReportModal(false);
@@ -265,19 +265,19 @@ export default function UserProfileScreen() {
       if (err?.response?.status === 429) {
         Alert.alert(
           "Please Wait",
-          "You've already reported this user recently. Please wait 24 hours before submitting another report."
+          "You've already reported this user recently. Please wait 24 hours before submitting another report.",
         );
       } else if (err?.response?.status === 400) {
         Alert.alert(
           "Invalid Report",
           err?.response?.data?.message ||
-            "Please provide a valid report message."
+            "Please provide a valid report message.",
         );
       } else {
         Alert.alert(
           "Error",
           err?.response?.data?.message ||
-            "Failed to submit report. Please try again."
+            "Failed to submit report. Please try again.",
         );
       }
     } finally {
@@ -362,6 +362,7 @@ export default function UserProfileScreen() {
                 style={styles.heroImg}
                 resizeMode="cover"
                 recyclingKey={`hero-${safePhotos[0].key}`}
+                fallbackSource={DEFAULT_AVATAR}
               />
             </TouchableOpacity>
           ) : (
@@ -537,6 +538,7 @@ export default function UserProfileScreen() {
                       style={styles.photoThumbImg}
                       resizeMode="cover"
                       recyclingKey={`thumb-${photo.key}`}
+                      fallbackSource={DEFAULT_AVATAR}
                     />
                   </TouchableOpacity>
                 ))}
@@ -670,6 +672,7 @@ export default function UserProfileScreen() {
               style={styles.lightboxImage}
               resizeMode="contain"
               recyclingKey={`lightbox-${safePhotos[lightboxIndex].key}`}
+              fallbackSource={DEFAULT_AVATAR}
             />
           )}
 

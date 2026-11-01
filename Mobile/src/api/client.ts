@@ -23,7 +23,7 @@ function getInitialBaseUrl(): string {
   const url = (envUrl || "https://mayamilan.onrender.com").replace(/\/+$/, "");
   if (!/^https:\/\/[^/]+$/i.test(url)) {
     throw new Error(
-      "EXPO_PUBLIC_API_URL must be an HTTPS origin without a trailing path."
+      "EXPO_PUBLIC_API_URL must be an HTTPS origin without a trailing path.",
     );
   }
   return url;
@@ -42,7 +42,7 @@ export function setApiBaseUrl(newUrl: string): void {
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 60000, // ✅ 60 seconds to safely handle Render free-tier cold starts
+  timeout: 60000, // handles Render free-tier cold starts
   headers: {
     "Content-Type": "application/json",
     Accept: "application/json",
@@ -52,12 +52,12 @@ export const api = axios.create({
 api.interceptors.request.use(async (config) => {
   const token = await getToken();
   if (token) {
-    // ✅ Direct assignment is the most reliable way in React Native Axios
     config.headers.Authorization = `Bearer ${token}`;
   }
 
   const deviceId = await getDeviceId();
   config.headers["X-Device-Id"] = deviceId;
+  // Always a STRING here; never render this object in JSX elsewhere.
   config.headers["X-Device-Info"] = `${Platform.OS} ${
     Platform.Version || ""
   } (${Device.modelName || "Device"})`;
@@ -65,16 +65,64 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
+// ── Single-flight 401 handling ───────────────────────────────────────────────
+// AuthContext MAY register a refresher that returns a fresh access token (or null)
+// and persists it via SecureStore. If none is registered, we degrade to a one-shot
+// clear instead of the old per-401 clear loop.
+type Refresher = () => Promise<string | null>;
+let refreshFn: Refresher | null = null;
+let refreshing: Promise<string | null> | null = null;
+let clearedFor401 = false;
+
+export function setTokenRefresher(fn: Refresher | null): void {
+  refreshFn = fn;
+}
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // Any successful response means the session is alive again; re-arm the clear guard.
+    clearedFor401 = false;
+    return response;
+  },
   async (error) => {
-    if (error?.response?.status === 401) {
-      console.warn("🔒 401 Unauthorized: Clearing invalid/expired token");
-      await clearToken();
-      // Your AuthContext will detect the missing token and automatically redirect to Login
+    const status = error?.response?.status;
+    const cfg: any = error?.config;
+
+    if (status === 401 && cfg && !cfg._isRefresh && !cfg._retry) {
+      cfg._retry = true;
+
+      if (refreshFn) {
+        if (!refreshing) {
+          refreshing = Promise.resolve()
+            .then(() => refreshFn!())
+            .finally(() => {
+              refreshing = null;
+            });
+        }
+        try {
+          const newToken = await refreshing;
+          if (newToken) {
+            // Re-send through the instance so the request interceptor attaches the
+            // freshly stored token. No manual header write, no token logging.
+            return api(cfg);
+          }
+        } catch {
+          // refresh failed -> fall through to one-shot clear
+        }
+      }
+
+      // No refresher, or refresh failed: clear at most once per invalidation.
+      if (!clearedFor401) {
+        clearedFor401 = true;
+        console.warn("🔒 401 Unauthorized: clearing session (one-shot)");
+        await clearToken();
+        // AuthContext detects the missing token and redirects to Login.
+      }
+      return Promise.reject(error);
     }
+
     return Promise.reject(error);
-  }
+  },
 );
 
 export default api;

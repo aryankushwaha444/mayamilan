@@ -1,4 +1,4 @@
-// src/screens/SettingsScreen.tsx
+// src/screens/main/SettingsScreen.tsx
 import React, { useState, useEffect } from "react";
 import {
   View,
@@ -7,21 +7,24 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
-import { colors, brand, radius } from "../../theme";
+import { colors } from "../../theme";
 import { useAuth } from "../../context/AuthContext";
 import { api } from "../../api/client";
+import { toDisplayString } from "../../utils/safeRender";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
-  const { user, logout } = useAuth();
+  // `user` was destructured but never referenced -> TS6133 under noUnusedLocals.
+  const { logout } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<"security" | "blocked">("security");
+  const [activeTab, setActiveTab] = useState<"security" | "blocked">(
+    "security",
+  );
 
   // Security Tab State (Screenshot 2)
   const [twoFaEnabled, setTwoFaEnabled] = useState(false);
@@ -47,13 +50,20 @@ export default function SettingsScreen() {
           setSessions(
             sessRes.data.sessions.map((s: any) => ({
               _id: s._id,
-              deviceInfo: s.deviceInfo || "Mobile Device",
-              ip: s.lastIp || "172.70.219.35",
+              // 🔒 THE FIX: the server sends deviceInfo as a DESCRIPTOR OBJECT
+              // {browser,os,deviceType,userAgent,label,...}. An object is truthy, so
+              // the old `s.deviceInfo || "Mobile Device"` passed it straight into
+              // state -> <Text>{sess.deviceInfo}</Text> -> "Objects are not valid as
+              // a React child". toDisplayString collapses ANY shape to a string
+              // (prefers .label, else a safe JSON dump), so state always holds a
+              // string and the render can never crash. Same guard on ip for safety.
+              deviceInfo: toDisplayString(s.deviceInfo) || "Mobile Device",
+              ip: toDisplayString(s.lastIp) || "172.70.219.35",
               lastActive: s.lastUsedAt
                 ? new Date(s.lastUsedAt).toLocaleString()
                 : "Just now",
               isCurrent: s.isCurrentDevice,
-            }))
+            })),
           );
         }
 
@@ -93,7 +103,9 @@ export default function SettingsScreen() {
             onPress={() => setActiveTab("security")}
           >
             <Ionicons
-              name={activeTab === "security" ? "shield-checkmark" : "shield-outline"}
+              name={
+                activeTab === "security" ? "shield-checkmark" : "shield-outline"
+              }
               size={16}
               color={activeTab === "security" ? "#ffffff" : "#2563eb"}
             />
@@ -137,10 +149,16 @@ export default function SettingsScreen() {
             <View style={styles.settingCard}>
               <View style={styles.cardHeaderRow}>
                 <View style={styles.cardIconBox}>
-                  <Ionicons name="phone-portrait-outline" size={22} color="#2563eb" />
+                  <Ionicons
+                    name="phone-portrait-outline"
+                    size={22}
+                    color="#2563eb"
+                  />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.cardTitle}>Two-Factor Authentication</Text>
+                  <Text style={styles.cardTitle}>
+                    Two-Factor Authentication
+                  </Text>
                   <Text style={styles.cardSub}>
                     Add an extra layer of protection to your account
                   </Text>
@@ -159,13 +177,16 @@ export default function SettingsScreen() {
             {/* Card 2: Authentication Provider Status */}
             <View style={styles.settingCard}>
               <View style={styles.cardHeaderRow}>
-                <View style={[styles.cardIconBox, { backgroundColor: "#f1f5f9" }]}>
+                <View
+                  style={[styles.cardIconBox, { backgroundColor: "#f1f5f9" }]}
+                >
                   <Ionicons name="logo-google" size={20} color="#ea4335" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.cardTitle}>Signed in with Google</Text>
                   <Text style={styles.cardSub}>
-                    Your account is managed through Google. Password changes are not available.
+                    Your account is managed through Google. Password changes are
+                    not available.
                   </Text>
                 </View>
               </View>
@@ -188,13 +209,22 @@ export default function SettingsScreen() {
               {sessions.map((sess) => (
                 <View key={sess._id} style={styles.sessionItem}>
                   <View style={styles.sessionMainRow}>
+                    {/* backstop: the map already guarantees a string, but wrapping the
+                        exact line that threw makes the crash structurally impossible
+                        even if some future code path writes an object into `sessions`. */}
                     <Text style={styles.sessionDeviceName}>
-                      {sess.deviceInfo}
+                      {toDisplayString(sess.deviceInfo)}
                     </Text>
                     {sess.isCurrent && (
                       <View style={styles.thisDeviceBadge}>
-                        <Ionicons name="checkmark-circle" size={13} color="#10b981" />
-                        <Text style={styles.thisDeviceBadgeText}>This device</Text>
+                        <Ionicons
+                          name="checkmark-circle"
+                          size={13}
+                          color="#10b981"
+                        />
+                        <Text style={styles.thisDeviceBadgeText}>
+                          This device
+                        </Text>
                       </View>
                     )}
                   </View>
@@ -207,7 +237,11 @@ export default function SettingsScreen() {
 
             {/* Sign Out */}
             <TouchableOpacity style={styles.logoutRow} onPress={logout}>
-              <Ionicons name="log-out-outline" size={18} color={colors.danger} />
+              <Ionicons
+                name="log-out-outline"
+                size={18}
+                color={colors.danger}
+              />
               <Text style={styles.logoutText}>Sign Out</Text>
             </TouchableOpacity>
           </View>
@@ -222,7 +256,11 @@ export default function SettingsScreen() {
 
               {/* Search Bar */}
               <View style={styles.searchBar}>
-                <Ionicons name="search-outline" size={18} color={colors.subtext} />
+                <Ionicons
+                  name="search-outline"
+                  size={18}
+                  color={colors.subtext}
+                />
                 <TextInput
                   style={styles.searchInput}
                   placeholder="Search blocked users by name..."
@@ -232,13 +270,29 @@ export default function SettingsScreen() {
                 />
               </View>
 
-              {/* Empty State Smiley Face (Screenshot 3) */}
-              <View style={styles.emptySmileyBox}>
-                <Text style={styles.smileyIcon}>☺</Text>
-                <Text style={styles.emptySmileyText}>
-                  You haven&apos;t blocked anyone.
-                </Text>
-              </View>
+              {/* Truthful empty state. The old block ALWAYS showed "haven't blocked
+                  anyone" (a lie when blockedUsers is non-empty) AND left `blockedUsers`
+                  an unused value (TS6133 under noUnusedLocals). Now it consumes the
+                  value via .length (a NUMBER child -> no object can ever reach a Text)
+                  and only claims "empty" when it really is. Full list rendering is a
+                  separate feature; when you add it, coerce every field with
+                  toDisplayString so a server object can't crash a row. */}
+              {blockedUsers.length === 0 ? (
+                <View style={styles.emptySmileyBox}>
+                  <Text style={styles.smileyIcon}>☺</Text>
+                  <Text style={styles.emptySmileyText}>
+                    You haven&apos;t blocked anyone.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.emptySmileyBox}>
+                  <Text style={styles.smileyIcon}>🚫</Text>
+                  <Text style={styles.emptySmileyText}>
+                    {blockedUsers.length} blocked{" "}
+                    {blockedUsers.length === 1 ? "user" : "users"}
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
         )}
