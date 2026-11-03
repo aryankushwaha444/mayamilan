@@ -2,42 +2,72 @@
 import axios from "axios";
 import { Platform } from "react-native";
 import * as Device from "expo-device";
-import * as SecureStore from "expo-secure-store";
 import { getToken, clearToken } from "../lib/secureStore";
+import { getDeviceId } from "../utils/deviceId";
 
-const DEVICE_ID_KEY = "maya_milan_device_id";
+const IS_DEV =
+  typeof (globalThis as any).__DEV__ === "boolean"
+    ? (globalThis as any).__DEV__
+    : false;
 
-async function getDeviceId(): Promise<string> {
-  let deviceId = await SecureStore.getItemAsync(DEVICE_ID_KEY);
-  if (!deviceId) {
-    const randomPart =
-      Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-    deviceId = `mobile-${Platform.OS}-${Date.now().toString(36)}-${randomPart}`;
-    await SecureStore.setItemAsync(DEVICE_ID_KEY, deviceId);
+const PROD_FALLBACK = "https://mayamilan.onrender.com";
+const DEV_FALLBACK = "http://localhost:5000";
+
+/**
+ * Mobile API base URL resolver.
+ *
+ * IMPORTANT:
+ * Mobile API calls in this project include `/api/...`, e.g.:
+ *
+ *   api.get("/api/auth/sessions")
+ *   api.post("/api/auth/google")
+ *
+ * Therefore baseURL must be the ORIGIN only:
+ *
+ *   https://mayamilan.onrender.com
+ *   http://192.168.1.68:5000
+ *
+ * If someone sets:
+ *
+ *   EXPO_PUBLIC_API_URL=http://192.168.1.68:5000/api
+ *
+ * this resolver strips the trailing `/api` automatically.
+ */
+function normalizeBaseUrl(raw?: string): string {
+  const fallback = IS_DEV ? DEV_FALLBACK : PROD_FALLBACK;
+
+  let url = (raw?.trim() || fallback).replace(/\/+$/, "");
+
+  // Mobile calls already include /api, so remove a trailing /api from baseURL.
+  url = url.replace(/\/api$/i, "");
+
+  try {
+    const parsed = new URL(url);
+
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Unsupported protocol");
+    }
+
+    if (!parsed.hostname) {
+      throw new Error("Missing hostname");
+    }
+
+    if (!IS_DEV && parsed.protocol !== "https:") {
+      throw new Error("Production mobile API URL must use HTTPS");
+    }
+
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    const fb = new URL(fallback);
+    return `${fb.protocol}//${fb.host}`;
   }
-  return deviceId;
 }
 
-function getInitialBaseUrl(): string {
-  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
-  const url = (envUrl || "https://mayamilan.onrender.com").replace(/\/+$/, "");
-  if (!/^https:\/\/[^/]+$/i.test(url)) {
-    throw new Error(
-      "EXPO_PUBLIC_API_URL must be an HTTPS origin without a trailing path.",
-    );
-  }
-  return url;
-}
-
-export let API_BASE_URL = getInitialBaseUrl();
+export let API_BASE_URL = normalizeBaseUrl(process.env.EXPO_PUBLIC_API_URL);
 
 export function setApiBaseUrl(newUrl: string): void {
-  const url = newUrl.trim().replace(/\/+$/, "");
-  if (!/^https:\/\/[^/]+$/i.test(url)) {
-    throw new Error("API URL must be a valid HTTPS origin.");
-  }
-  API_BASE_URL = url;
-  api.defaults.baseURL = url;
+  API_BASE_URL = normalizeBaseUrl(newUrl);
+  api.defaults.baseURL = API_BASE_URL;
 }
 
 export const api = axios.create({
@@ -55,12 +85,30 @@ api.interceptors.request.use(async (config) => {
     config.headers.Authorization = `Bearer ${token}`;
   }
 
+  // Use the single shared device-id utility. Do not create a second device id here.
   const deviceId = await getDeviceId();
   config.headers["X-Device-Id"] = deviceId;
-  // Always a STRING here; never render this object in JSX elsewhere.
-  config.headers["X-Device-Info"] = `${Platform.OS} ${
-    Platform.Version || ""
-  } (${Device.modelName || "Device"})`;
+
+  /**
+   * Match the web device-info contract.
+   *
+   * Web sends:
+   *   encodeURIComponent(JSON.stringify({ b, bv, o, ov, dt }))
+   *
+   * Mobile previously sent plain text, which made server-side parseDevice()
+   * produce "Unknown device".
+   */
+  const compact = {
+    b: "mobile",
+    bv: "",
+    o: Platform.OS,
+    ov: String(Platform.Version ?? ""),
+    dt: Device.modelName || Device.modelId || "mobile",
+  };
+
+  config.headers["X-Device-Info"] = encodeURIComponent(
+    JSON.stringify(compact),
+  ).slice(0, 800);
 
   return config;
 });
@@ -99,6 +147,7 @@ api.interceptors.response.use(
               refreshing = null;
             });
         }
+
         try {
           const newToken = await refreshing;
           if (newToken) {
@@ -118,6 +167,7 @@ api.interceptors.response.use(
         await clearToken();
         // AuthContext detects the missing token and redirects to Login.
       }
+
       return Promise.reject(error);
     }
 

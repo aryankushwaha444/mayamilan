@@ -36,10 +36,10 @@ export interface NotificationsLike {
   setNotificationHandler?: (handler: unknown) => void;
   getLastNotificationResponseAsync?: () => Promise<unknown>;
   addNotificationResponseReceivedListener?: (
-    cb: (r: unknown) => void
+    cb: (r: unknown) => void,
   ) => PushSubscription;
   addNotificationReceivedListener?: (
-    cb: (n: unknown) => void
+    cb: (n: unknown) => void,
   ) => PushSubscription;
 }
 
@@ -113,14 +113,20 @@ export function usePushNotifications(options?: {
         (r: any) => {
           const t = extract(r);
           if (t) tappedRef.current?.(t);
-        }
+        },
       );
       if (s1) subs.push(s1);
 
-      // received while foreground (also surfaced as a toast so the user sees it in-app)
       const s2 = Notifications.addNotificationReceivedListener?.((n: any) => {
-        const title = n?.request?.content?.title ?? n?.title;
-        const body = n?.request?.content?.body ?? n?.body;
+        const clip = (v: unknown, max: number) =>
+          typeof v === "string"
+            ? v
+                .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g, "")
+                .trim()
+                .slice(0, max)
+            : "";
+        const title = clip(n?.request?.content?.title ?? n?.title, 100);
+        const body = clip(n?.request?.content?.body ?? n?.body, 300);
         if (title || body)
           toast.info([title, body].filter(Boolean).join(" — "));
         const t = extract(n);

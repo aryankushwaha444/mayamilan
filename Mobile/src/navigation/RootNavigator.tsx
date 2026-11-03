@@ -21,6 +21,7 @@ import CreatePostScreen from "../screens/main/CreatePostScreen";
 import SavedPostsScreen from "../screens/main/SavedPostsScreen";
 import SuggestionScreen from "../screens/main/SuggestionScreen";
 import NotificationsScreen from "../screens/main/NotificationsScreen";
+import MessagesScreen from "../screens/main/MessagesScreen";
 import EditProfileScreen from "../screens/main/EditProfileScreen";
 import SettingsScreen from "../screens/main/SettingsScreen";
 import ChangePasswordScreen from "../screens/auth/ChangePasswordScreen";
@@ -87,6 +88,14 @@ export default function RootNavigator() {
             <Stack.Screen
               name="Notifications"
               component={NotificationsScreen}
+            />
+            {/* Messages list (web /messages parity). headerShown:false because MessagesScreen
+                builds its OWN header and pads insets.top (same pattern as Settings/Notifications);
+                leaving the native header on would double it (the bug we fixed on those screens). */}
+            <Stack.Screen
+              name="Messages"
+              component={MessagesScreen}
+              options={{ headerShown: false }}
             />
             <Stack.Screen name="EditProfile" component={EditProfileScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />

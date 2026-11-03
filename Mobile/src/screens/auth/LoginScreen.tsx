@@ -1,6 +1,6 @@
 // src/screens/<auth>/LoginScreen.tsx   (header path is stale; real dir has one subdir,
 // which is why the existing ../../ imports are correct — keep them)
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   Image,
   StyleSheet,
+  AppState,
 } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -38,8 +39,9 @@ export default function LoginScreen() {
   const nav = useNavigation<any>();
   // `reactivate` is the new AuthContext method (session side-effects live there,
   // exactly like login/register/loginWithGoogle -> no saveToken/connectSocket here).
-  const { login, loginWithGoogle, reactivate } = useAuth() as any;
-  const toast = useAlert();
+  const { login, loginWithGoogle, reactivate, completeTwoFactor } =
+    useAuth() as any;
+      const toast = useAlert();
   const { height } = useWindowDimensions();
 
   const [email, setEmail] = useState("");
@@ -56,8 +58,65 @@ export default function LoginScreen() {
   const [reactActivating, setReactActivating] = useState(false);
   const [reactError, setReactError] = useState("");
 
+  // ── login 2FA step (web Login.jsx parity): shown when the server gates a login
+  //    (password OR google) with requires2FA. Holds the server-issued pending token. ──
+  const [twoFaStep, setTwoFaStep] = useState(false);
+  const [twoFaOAuth, setTwoFaOAuth] = useState(false);
+  const [twoFaToken, setTwoFaToken] = useState<string | null>(null);
+  const [totpCode, setTotpCode] = useState("");
+  const [twoFaBusy, setTwoFaBusy] = useState(false);
+  const [twoFaErr, setTwoFaErr] = useState("");
+
+  // Tracks when the reactivation modal was opened. Used to drop a frozen modal
+  // after the app has been backgrounded for a long time. This prevents the exact
+  // bug where the user reactivates on web, then returns to mobile and still sees
+  // an old deactivated modal.
+  const reactivateOpenedAt = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (reactivateData) {
+      reactivateOpenedAt.current = Date.now();
+    } else {
+      reactivateOpenedAt.current = null;
+    }
+  }, [reactivateData]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next !== "active") return;
+
+      // If the user is actively pressing "Activate My Account", do not interrupt.
+      if (reactActivating) return;
+
+      // If no modal is open, nothing to clear.
+      if (!reactivateData) return;
+
+      const openedAt = reactivateOpenedAt.current;
+      if (!openedAt) return;
+
+      // If the app was backgrounded for more than 60 seconds while the modal was
+      // open, the account state may have changed elsewhere (for example web).
+      // Close the stale modal and ask the user to sign in again. A fresh login
+      // will then either succeed normally or receive a new server-issued offer.
+      if (Date.now() - openedAt > 60_000) {
+        setReactivateData(null);
+        setReactError("");
+        setErr("Account status may have changed. Please sign in again.");
+      }
+    });
+
+    return () => subscription.remove();
+  }, [reactivateData, reactActivating]);
+
   const submit = async () => {
     setErr("");
+
+    // STALE-MODAL FIX: before any fresh password login attempt, clear any modal
+    // left over from an older deactivated response. The fresh server response is
+    // the only thing allowed to re-open the modal.
+    setReactivateData(null);
+    setReactError("");
+
     if (!email.trim() || !password)
       return setErr("Enter your email and password.");
 
@@ -68,6 +127,17 @@ export default function LoginScreen() {
       // success -> AuthContext sets the session; the auth-gated root swaps to the
       // app. Nothing to do here (matches the existing behavior).
     } catch (e: any) {
+      // 2FA challenge first: the server gated this login (password). Show the TOTP step;
+      // the pending token came through the normalizeAuthError allowlist (e.twoFactor).
+      const tf = (e as any)?.twoFactor;
+      if (tf) {
+        setTwoFaToken(tf.tempToken ?? null);
+        setTwoFaOAuth(tf.isOAuth === true);
+        setTotpCode("");
+        setTwoFaErr("");
+        setTwoFaStep(true);
+        return; // finally still clears busy
+      }
       // classifyLoginError reads the allowlisted offer that normalizeAuthError
       // restored (err.reactivation) OR a raw body for any direct-api error.
       const c = classifyLoginError(e);
@@ -87,6 +157,13 @@ export default function LoginScreen() {
   };
 
   const handleGoogleSignIn = async () => {
+    setErr("");
+
+    // STALE-MODAL FIX: same as password login. Clear any frozen modal before a
+    // fresh Google login attempt.
+    setReactivateData(null);
+    setReactError("");
+
     try {
       // ✅ Check Play Services (Android only)
       if (Platform.OS === "android") {
@@ -115,6 +192,16 @@ export default function LoginScreen() {
       } else if (error.code === statusCodes.IN_PROGRESS) {
         setErr("Sign-in is already in progress.");
       } else {
+        // 2FA challenge first (the new mobileGoogleLogin gate returns 401 requires2FA + tempToken).
+        const tf = (error as any)?.twoFactor;
+        if (tf) {
+          setTwoFaToken(tf.tempToken ?? null);
+          setTwoFaOAuth(tf.isOAuth === true);
+          setTotpCode("");
+          setTwoFaErr("");
+          setTwoFaStep(true);
+          return; // finally still clears busy
+        }
         // network / 403-from-google-callback: a deactivated Google account can
         // also carry the reactivation offer (web supports oauth reactivation).
         const c = classifyLoginError(error);
@@ -131,8 +218,30 @@ export default function LoginScreen() {
     }
   };
 
+  const submitTwoFa = async () => {
+    if (twoFaBusy || totpCode.length !== 6) return;
+    setTwoFaBusy(true);
+    setTwoFaErr("");
+    try {
+      await completeTwoFactor(totpCode, {
+        tempToken: twoFaToken,
+        isOAuth: twoFaOAuth,
+      });
+      // success -> AuthContext set the session; the auth-gated root swaps to the app.
+      setTwoFaStep(false);
+      setTwoFaToken(null);
+      setTotpCode("");
+    } catch (e: any) {
+      setTwoFaErr(e?.message || "Invalid code.");
+      setTotpCode("");
+    } finally {
+      setTwoFaBusy(false);
+    }
+  };
+
   const handleReactivate = async () => {
-    if (!reactivateData) return;
+        if (!reactivateData) return;
+
     if (!reactivateData.reactivationToken) {
       // web's exact guard, without a network round-trip
       setReactError(
@@ -140,21 +249,128 @@ export default function LoginScreen() {
       );
       return;
     }
+
     setReactActivating(true);
     setReactError("");
+
     try {
       // AuthContext.reactivate does the POST + the real session side-effects
       // (saveToken + setUser + connectSocket + setLoading(false) + bump). On
       // success the auth-gated root swaps to the app -> NO navigation here.
       await reactivate(reactivateData.reactivationToken);
+
       setReactivateData(null);
+      setReactError("");
+      setErr("");
       toast.success("Welcome back! Account reactivated.");
     } catch (e: any) {
-      setReactError(loginErrorMessage(e) || "Reactivation failed. Try again.");
+      const status = e?.response?.status ?? e?.status;
+      const rawMessage = e?.response?.data?.message ?? e?.message ?? "";
+      const friendlyMessage = loginErrorMessage(e) ?? "";
+      const combinedMessage = `${rawMessage} ${friendlyMessage}`;
+
+      // STALE-MODAL FIX:
+      // If the account was already reactivated on web/another device, the server
+      // returns 400 "Account is not deactivated". That is not a failure for the
+      // user; it means the account is already active. Close the stale modal and
+      // ask for a normal sign-in.
+      if (
+        status === 400 &&
+        (!rawMessage || /not deactivated/i.test(combinedMessage))
+      ) {
+        setReactivateData(null);
+        setReactError("");
+        setErr("Your account is already active. Please sign in.");
+        return;
+      }
+
+      // If the reactivation token expired or is invalid, close the stale modal.
+      // The user must sign in again to receive a fresh server-issued offer.
+      if (
+        status === 401 ||
+        /expired|invalid|reactivation link/i.test(combinedMessage)
+      ) {
+        setReactivateData(null);
+        setReactError("");
+        setErr("Reactivation link expired. Please sign in again.");
+        return;
+      }
+
+      // Genuine reactivation failure: keep the modal open and show the error.
+      setReactError(friendlyMessage || "Reactivation failed. Try again.");
     } finally {
       setReactActivating(false);
     }
   };
+
+  // ── LOGIN 2FA STEP (web parity): replaces the login card while a challenge is pending ──
+  if (twoFaStep) {
+    return (
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        style={s.container}
+      >
+        <ScrollView
+          contentContainerStyle={[s.scroll, { minHeight: height }]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Card>
+            <View style={s.header}>
+              <Image
+                source={require("../../../assets/icon.png")}
+                style={s.logo}
+                resizeMode="contain"
+              />
+              <Text style={s.title}>Two-Factor Authentication</Text>
+              <Text style={s.subtitle}>
+                {twoFaOAuth
+                  ? "Complete your Google sign-in with your 2FA code."
+                  : "Enter the 6-digit code from your authenticator app."}
+              </Text>
+            </View>
+
+            <Field
+              label="Authentication code"
+              icon="shield-checkmark-outline"
+              placeholder="000000"
+              value={totpCode}
+              onChangeText={(v: string) =>
+                setTotpCode(v.replace(/\D/g, "").slice(0, 6))
+              }
+              keyboardType="number-pad"
+            />
+
+            <View style={{ marginTop: 12 }}>
+              <GradientButton
+                title="Verify & Login"
+                onPress={submitTwoFa}
+                loading={twoFaBusy}
+                disabled={twoFaBusy || totpCode.length !== 6}
+              />
+            </View>
+
+            {!!twoFaErr && (
+              <Text style={s.err} accessibilityRole="alert">
+                {twoFaErr}
+              </Text>
+            )}
+
+            <LinkRow
+              text="Wrong account or expired step?"
+              link="Back to login"
+              onPress={() => {
+                if (twoFaBusy) return;
+                setTwoFaStep(false);
+                setTwoFaToken(null);
+                setTotpCode("");
+                setTwoFaErr("");
+              }}
+            />
+          </Card>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
 
   return (
     <>

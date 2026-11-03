@@ -48,6 +48,7 @@ import {
   fetchMessages,
   sendChatMessage,
   deleteMessage,
+  markMessageAsRead,
   ChatMessage,
   ConversationSummary,
 } from "../../api/messages";
@@ -70,6 +71,9 @@ export default function ChatDetailScreen() {
   const route = useRoute<any>();
   const { user: currentUser } = useAuth();
   const flatListRef = useRef<FlatList>(null);
+  // Read-receipt dedupe (web ChatWindow parity): each inbound message id is receipted at
+  // most once per conversation mount, so re-fetches/pages never spam the endpoint.
+  const readRequestedRef = useRef<Set<string>>(new Set());
   const { startCall: beginCall } = useCallContext();
 
   // ---- Attacker-controlled surface #1: route.params (deep link / any caller) ----
@@ -89,10 +93,10 @@ export default function ChatDetailScreen() {
   // Support both navigation shapes: { user } and { participants: [] }
   const conversationAny = conversation as any;
   const partnerFromParticipants: any = Array.isArray(
-    conversationAny?.participants
+    conversationAny?.participants,
   )
     ? conversationAny.participants.find(
-        (p: any) => p?._id && p._id !== currentUserId
+        (p: any) => p?._id && p._id !== currentUserId,
       )
     : undefined;
   const partner: any =
@@ -134,7 +138,7 @@ export default function ChatDetailScreen() {
   const [hasMore, setHasMore] = useState(true);
 
   const [selectedMessage, setSelectedMessage] = useState<ChatMessage | null>(
-    null
+    null,
   );
   const [showActionMenu, setShowActionMenu] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
@@ -158,6 +162,38 @@ export default function ChatDetailScreen() {
     if (isSafeMediaUrl(url)) setLightboxUrl(url); // never open an off-allowlist URL
   }, []);
 
+  // ✅ READ RECEIPTS (web ChatWindow parity). The server clears unreadCount ONLY via
+  //    PATCH /:id/read; mobile never called it, so the list bubble + Discover badge stayed
+  //    at 1 after the thread was seen. Mirror web's filter exactly: inbound, not
+  //    deleted-for-everyone, not a call row, not already read+delivered. The endpoint
+  //    bulk-marks everything up to that message, so receipting the fetched batch zeroes
+  //    the conversation count server-side; both counters then read 0 on their next
+  //    focus-refetch. Blips are self-healing: an un-receipted id stays out of the dedupe
+  //    set only if the call threw before being added… we add first and swallow errors, so
+  //    a failed receipt retries on the NEXT load (server still shows unread => correct).
+  const markPendingRead = useCallback(
+    (list: ChatMessage[]) => {
+      if (!currentUserId || !Array.isArray(list)) return;
+      for (const m of list) {
+        const id = typeof m?._id === "string" ? m._id : "";
+        if (!id || readRequestedRef.current.has(id)) continue;
+        const senderId =
+          typeof m.sender === "string" ? m.sender : m.sender?._id;
+        if (!senderId || senderId === currentUserId) continue; // outbound: not mine to read
+        if (m.deletedForEveryone) continue;
+        if (m.type === "call" || m.callType) continue; // web excludes call rows
+        if (m.isRead && m.isDelivered) continue;
+        readRequestedRef.current.add(id);
+        markMessageAsRead(id).catch(() => {}); // server-bound; never crash the thread
+      }
+    },
+    [currentUserId],
+  );
+
+  useEffect(() => {
+    readRequestedRef.current = new Set();
+  }, [conversationId]);
+
   const loadMessages = useCallback(
     async (pageNum = 1, append = false) => {
       if (!conversationId) {
@@ -169,22 +205,23 @@ export default function ChatDetailScreen() {
         const res = await fetchMessages(conversationId, pageNum);
         if (res?.messages && Array.isArray(res.messages)) {
           setMessages((prev) =>
-            append ? [...res.messages, ...prev] : res.messages
+            append ? [...res.messages, ...prev] : res.messages,
           );
           setHasMore(res.messages.length === 50);
           setPage(pageNum);
+          markPendingRead(res.messages); // receipt the freshly-fetched inbound batch
         }
       } catch {
         // Generic copy only — never leak server error text (enumeration / internals).
         Alert.alert(
           "Error",
-          "Failed to load messages. Please check your connection."
+          "Failed to load messages. Please check your connection.",
         );
       } finally {
         setLoading(false);
       }
     },
-    [conversationId]
+    [conversationId, markPendingRead],
   );
 
   useEffect(() => {
@@ -221,14 +258,14 @@ export default function ChatDetailScreen() {
             payload.fileUri,
             payload.mimeType ||
               (payload.type === "image" ? "image/jpeg" : "audio/mp4"),
-            payload.fileName || `${payload.type}-${Date.now()}`
+            payload.fileName || `${payload.type}-${Date.now()}`,
           );
           if (!up?.attachment?.url) throw new Error("Upload failed");
           await sendChatMessage(
             conversationId,
             "",
             payload.type,
-            up.attachment
+            up.attachment,
           );
         }
         await loadMessages(1, false); // refresh so ticks/timestamps come from DB
@@ -236,12 +273,12 @@ export default function ChatDetailScreen() {
         setSending(false);
       }
     },
-    [conversationId, loadMessages]
+    [conversationId, loadMessages],
   );
 
   const handleDeleteMessage = async (
     message: ChatMessage,
-    scope: "me" | "everyone"
+    scope: "me" | "everyone",
   ) => {
     try {
       if (scope === "everyone") {
@@ -252,7 +289,7 @@ export default function ChatDetailScreen() {
         ) {
           Alert.alert(
             "Cannot Delete",
-            "Messages can only be deleted for everyone within 2 hours."
+            "Messages can only be deleted for everyone within 2 hours.",
           );
           return;
         }
@@ -295,7 +332,7 @@ export default function ChatDetailScreen() {
   // Reverse group order for the INVERTED list so newest sits at the visible bottom.
   const invertedData = useMemo(
     () => [...groupedMessages].reverse(),
-    [groupedMessages]
+    [groupedMessages],
   );
 
   // ✅ Was a dead Alert stub. The "Call" route is registered in the single stack now,
@@ -309,7 +346,7 @@ export default function ChatDetailScreen() {
     void beginCall(
       partnerId,
       isVideo ? "video" : "audio",
-      conversationId && isObjectId(conversationId) ? conversationId : undefined
+      conversationId && isObjectId(conversationId) ? conversationId : undefined,
     );
   };
 

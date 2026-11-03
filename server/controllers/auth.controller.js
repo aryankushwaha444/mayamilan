@@ -786,6 +786,10 @@ export const login = async (req, res, next) => {
         success: false,
         message: "Two-factor authentication required",
         requires2FA: true,
+        isOAuth2FA: false,
+        // body fallback so mobile (which may not persist the httpOnly cookie) can complete
+        // /login/2fa with { totpCode, tempToken }; the server already reads cookie||body.
+        tempToken,
       });
     }
 
@@ -1053,6 +1057,95 @@ export const mobileGoogleLogin = async (req, res, next) => {
       user.oauthProvider = "google";
       if (!user.isVerified) user.isVerified = true;
       await user.save();
+    }
+
+    // ✅ 2FA GATE (parity with web /google/callback and with password login): an account with 2FA
+    //    enabled must NEVER receive a session from the mobile Google path. This handler previously
+    //    fell straight through to createSessionAndTokens, so a Google-only 2FA account re-logged in
+    //    with no OTP. Issue a short-lived, purpose-bound pending token — cookie for cookie-jar
+    //    clients AND in the body for mobile (RN may not persist httpOnly cookies) — and require
+    //    /oauth/2fa (completeOAuth2FA) to finish. generateTempToken/verifyTempToken are already
+    //    imported and type-bound to "oauth-2fa-pending".
+    if (user.twoFactorEnabled) {
+      const tempToken = generateTempToken(user._id.toString(), "oauth-2fa-pending");
+      res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
+      await logAudit(req, "mobile_login_2fa_required", {
+        email: user.email,
+        userId: user._id,
+        provider: "google",
+      });
+      return res.status(401).json({
+        success: false,
+        message: "Two-factor authentication required",
+        requires2FA: true,
+        isOAuth2FA: true,
+        tempToken,
+      });
+    }
+
+    // ✅ 2FA GATE (parity with web /google/callback and with password login): an account with 2FA
+    //    enabled must NEVER receive a session from the mobile Google path. This handler previously
+    //    fell straight through to createSessionAndTokens, so a Google-only 2FA account re-logged in
+    //    with no OTP. Issue a short-lived, purpose-bound pending token — cookie for cookie-jar
+    //    clients AND in the body for mobile (RN may not persist httpOnly cookies) — and require
+    //    /oauth/2fa (completeOAuth2FA) to finish. generateTempToken/verifyTempToken are already
+    //    imported and type-bound to "oauth-2fa-pending".
+    if (user.twoFactorEnabled) {
+      const tempToken = generateTempToken(user._id.toString(), "oauth-2fa-pending");
+      res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
+      await logAudit(req, "mobile_login_2fa_required", {
+        email: user.email,
+        userId: user._id,
+        provider: "google",
+      });
+      return res.status(401).json({
+        success: false,
+        message: "Two-factor authentication required",
+        requires2FA: true,
+        isOAuth2FA: true,
+        tempToken,
+      });
+    }
+
+    // ✅ 2FA GATE (parity with web /google/callback and with password login): an account with 2FA
+    //    enabled must NEVER receive a session from the mobile Google path. This handler previously
+    //    fell straight through to createSessionAndTokens, so a Google-only 2FA account re-logged in
+    //    with no OTP. Issue a short-lived, purpose-bound pending token — cookie for cookie-jar
+    //    clients AND in the body for mobile (RN may not persist httpOnly cookies) — and require
+    //    /oauth/2fa (completeOAuth2FA) to finish. generateTempToken/verifyTempToken are already
+    //    imported and type-bound to "oauth-2fa-pending".
+    if (user.twoFactorEnabled) {
+      const tempToken = generateTempToken(user._id.toString(), "oauth-2fa-pending");
+      res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
+      await logAudit(req, "mobile_login_2fa_required", {
+        email: user.email,
+        userId: user._id,
+        provider: "google",
+      });
+      return res.status(401).json({
+        success: false,
+        message: "Two-factor authentication required",
+        requires2FA: true,
+        isOAuth2FA: true,
+        tempToken,
+      });
+    }
+
+    if (user.twoFactorEnabled) {
+      const tempToken = generateTempToken(user._id.toString(), "oauth-2fa-pending");
+      res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
+      await logAudit(req, "mobile_login_2fa_required", {
+        email: user.email,
+        userId: user._id,
+        provider: "google",
+      });
+      return res.status(401).json({
+        success: false,
+        message: "Two-factor authentication required",
+        requires2FA: true,
+        isOAuth2FA: true,
+        tempToken,
+      });
     }
 
     // 5. Generate JWT and session using the existing secure helper.

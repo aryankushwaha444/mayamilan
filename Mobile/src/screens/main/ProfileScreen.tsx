@@ -2,6 +2,30 @@
 //
 // Own matrimonial biodata screen. Web parity (client/src/pages/Profile.jsx).
 //
+// ─────────────────────────────────────────────────────────────────────────────
+// [SEC-HARDEN H4] TRUST BOUNDARY — READ THIS BEFORE "hardening" this file further.
+// This is a CLIENT screen. An attacker who controls their own device/client can
+// bypass ANY check here. The genuine authority is the SERVER. What this file
+// correctly does is DEFENSE-IN-DEPTH, not prevention:
+//   • never crash on hostile data (every server value -> cleanText/orNS/cleanToken,
+//     so an object/array/number can NEVER reach a <Text> child);
+//   • never load an ungated image (resolveSafeMediaUrl https+allowlist choke point);
+//   • never leak proxy/internals to the UI (errMsg shows only short plain messages);
+//   • never fire a destructive action without a fail-closed confirm (type DELETE +
+//     password presence; the SERVER verifies the password, not here);
+//   • never hardcode a secret / log PII (none here).
+// The REAL prevention is server-side and MUST hold (see the S1..S7 checklist in the
+// PR/commit body): protect + SELF-SCOPE every endpoint by req.user._id (no IDOR),
+// re-validate upload MIME/size/dimensions server-side with a server-assigned
+// public_id, verify photo ownership on delete/primary, re-verify the password +
+// rate-limit + implement the 15-day grace on delete-account, keep error bodies
+// short/user-safe, and use https in production. Do NOT add client "encryption" of
+// the password or client-side "authorization" — that is theater and can regress the
+// real server check. Do NOT convert getImagePicker's lazy literal require into an
+// eager top-level import of a native module (that red-screens init when the native
+// side is unlinked — the clipboard lesson).
+// ─────────────────────────────────────────────────────────────────────────────
+//
 // THIS TURN: the pink "Sign Out" button is REPLACED by the web "Danger Zone"
 // card + a full delete-account modal (password confirm unless OAuth, type-DELETE
 // confirm, 15-day grace copy, the 4-item removal list). The request contract is
@@ -22,7 +46,7 @@
 // loading/error/pull-to-refresh, and primitive-only <Text> children (no server object
 // can ever reach a React child). No -fill/-solid icon names (Ionicons has none).
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; // [SEC-HARDEN H2] +useRef
 import {
   View,
   Text,
@@ -57,7 +81,7 @@ const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
 
 // ── web parity limits (client/src/pages/Profile.jsx) ──
 const MAX_PHOTOS = 6;
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB  (CLIENT best-effort only; the SERVER re-validates size/MIME/dimensions — see S3)
 const ALLOWED_IMAGE_MIME = new Set([
   "image/jpeg",
   "image/jpg",
@@ -84,6 +108,7 @@ const ACCOUNT_ENDPOINT = "/api/account";
 // there after logout(). Left empty by default so we never navigate to an unverified route
 // (a wrong name throws a red screen); the auth gate is the common, safe path.
 const LOGIN_ROUTE = "";
+const SAVED_POSTS_ROUTE = "SavedPosts";
 const REMOVE_BULLETS = [
   "Your profile and all photos",
   "All posts, comments, and reactions",
@@ -91,8 +116,7 @@ const REMOVE_BULLETS = [
   "All matches and connections",
 ];
 
-const CONTROL_CHARS_RE =
-  /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g;
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g;
 
 // String-only cleaner: a non-string (object/array/number) yields "" so it can
 // NEVER be dropped into a <Text> as a raw child. Use `orNS` for "Not specified".
@@ -115,6 +139,10 @@ const cleanToken = (v: unknown, max = 40): string => {
 };
 
 // Crash-proof lazy picker (same pattern as the working composer/chat upload).
+// [SEC NOTE] LAZY LITERAL require inside try/catch is the CORRECT optional-native pattern
+// (Metro accepts literal specifiers; a missing native side throws HERE, caught -> null ->
+// toast). Do NOT hoist this to a top-level `import` of the native module — that red-screens
+// app init when the native side is unlinked (the clipboard lesson).
 const getImagePicker = (): any => {
   try {
     return require("expo-image-picker");
@@ -123,15 +151,33 @@ const getImagePicker = (): any => {
   }
 };
 
-// Real server message, control-stripped + capped; generic fallback. No token/
-// header ever included.
+// [SEC-HARDEN H1] Only surface a SHORT, PLAIN, tag-free server message. A 502/503 from a
+// proxy/render can return an HTML error page ("<!DOCTYPE html>..."); dumping even 160 chars
+// of it into a toast leaks internal hostnames/paths to the UI. Reject HTML-shaped or
+// over-long strings and fall back to a generic message (fail-closed on display). RN <Text>
+// does NOT execute HTML, so this is info-leak hardening, not XSS prevention.
+const HTMLISH_RE =
+  /<\s*\/?\s*(html|head|body|div|script|style|!doctype|svg|p|br|a|img|span|font|ul|li|h[1-6])\b/i;
+const isPlainMessage = (s: unknown): s is string =>
+  typeof s === "string" &&
+  s.length > 0 &&
+  s.length <= 300 &&
+  !HTMLISH_RE.test(s) &&
+  !/^\s*<[/!]/.test(s);
+
+// Real server message, control-stripped + capped; generic fallback. Reads ONLY response
+// BODY fields (never headers/config), so no token/header can leak. [SEC-HARDEN H1]
 const errMsg = (e: any, fb: string): string => {
-  const m =
-    e?.response?.data?.message ||
-    (Array.isArray(e?.response?.data?.errors) &&
-      e.response.data.errors?.[0]?.message) ||
-    (typeof e?.response?.data === "string" ? e.response.data : "");
-  return cleanText(m, 160) || fb;
+  const d = e?.response?.data;
+  const candidates = [
+    typeof d?.message === "string" ? d.message : "",
+    Array.isArray(d?.errors) && typeof d?.errors?.[0]?.message === "string"
+      ? d.errors[0].message
+      : "",
+    typeof d === "string" ? d : "",
+  ];
+  const pick = candidates.find(isPlainMessage) || "";
+  return cleanText(pick, 160) || fb;
 };
 
 type PhotoView = {
@@ -165,20 +211,48 @@ export default function ProfileScreen() {
   const [confirmText, setConfirmText] = useState("");
   const isOAuthUser = user?.oauthProvider === "google";
 
+  // [SEC-HARDEN H2] stale-response guard: a rapid pull-to-refresh must not let an older
+  // /me response overwrite a newer one (self data => not a cross-user leak, but a
+  // confusing/incorrect UI state worth closing).
+  const loadReqRef = useRef(0);
+
+  // [SEC-HARDEN H3] defensive navigation: no-op instead of throw if the navigator isn't
+  // ready. NOTE: navigate() to an UNREGISTERED route silently no-ops + logs in RN (it does
+  // NOT throw), so the SavedPosts button's real requirement is registering the route
+  // (open link [2]) — this helper is robustness, not a security control.
+  const safeNavigate = useCallback(
+    (name: string) => {
+      try {
+        if (typeof (navigation as any)?.isReady === "function" && !(navigation as any).isReady())
+          return;
+        (navigation as any)?.navigate?.(name);
+      } catch {
+        /* never let a navigation edge-case break the screen */
+      }
+    },
+    [navigation],
+  );
+
   const loadProfile = useCallback(async (isRefresh = false) => {
+    const id = ++loadReqRef.current; // [SEC-HARDEN H2]
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError("");
     try {
       const res: any = await getMyProfile();
+      if (id !== loadReqRef.current) return; // [SEC-HARDEN H2] stale -> ignore
       const u = res?.user ?? res?.data?.user;
       if (u && typeof u === "object") setProfile(u);
     } catch (e: any) {
+      if (id !== loadReqRef.current) return; // [SEC-HARDEN H2]
       // Keep any cached user on screen; surface a retryable error banner.
       setError(errMsg(e, "Couldn't load your profile"));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (id === loadReqRef.current) {
+        // [SEC-HARDEN H2]
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -206,8 +280,8 @@ export default function ProfileScreen() {
           ? typeof p?.publicId === "string"
             ? p.publicId
             : typeof p?._id === "string"
-            ? p._id
-            : undefined
+              ? p._id
+              : undefined
           : undefined;
       out.push({
         publicId,
@@ -236,8 +310,7 @@ export default function ProfileScreen() {
   const displayBio = cleanText(profile?.bio, 1000);
 
   const loc = profile?.location;
-  const cityRaw =
-    loc && typeof loc === "object" ? (loc as any).city : loc;
+  const cityRaw = loc && typeof loc === "object" ? (loc as any).city : loc;
   const countryRaw =
     loc && typeof loc === "object" ? (loc as any).country : undefined;
   const displayCity = orNS(cityRaw, 60);
@@ -282,6 +355,9 @@ export default function ProfileScreen() {
   );
 
   // ── upload (web handleUploadPhoto parity) ──
+  // [SEC NOTE] The MIME/size checks below are CLIENT best-effort UX only; the SERVER is
+  // authoritative (magic-byte MIME, size, dimensions, server-assigned public_id — see S3).
+  // A spoofed a.mimeType cannot bypass the server. Do not treat these as security.
   const pickAndUpload = useCallback(async () => {
     if (uploading || photoCount >= MAX_PHOTOS) return;
     try {
@@ -313,6 +389,8 @@ export default function ProfileScreen() {
         toast.error("Only JPG, PNG, WebP or GIF images are allowed.");
         return;
       }
+      // Skip the cap when fileSize is unknown (some pickers omit it) rather than
+      // false-reject; the SERVER enforces the real size limit (S3).
       if (a.fileSize && a.fileSize > MAX_FILE_SIZE) {
         toast.error("Image must be under 10 MB.");
         return;
@@ -350,6 +428,8 @@ export default function ProfileScreen() {
     if (!pid) return;
     setDeletingPhoto(true);
     try {
+      // encodeURIComponent(pid) guards path injection; the SERVER must also verify
+      // this publicId belongs to req.user before deleting (S4).
       const { data } = await api.delete(
         `${PHOTO_ENDPOINT}/${encodeURIComponent(pid)}`,
       );
@@ -387,11 +467,14 @@ export default function ProfileScreen() {
   const closeDeleteModal = useCallback(() => {
     if (deleteLoading) return; // don't dismiss mid-request
     setShowDeleteModal(false);
-    setDeletePassword("");
+    setDeletePassword(""); // clear the raw password from state on close
     setConfirmText("");
   }, [deleteLoading]);
 
   const handleDeleteAccount = useCallback(async () => {
+    // Fail-closed client gates (presence only). The SERVER re-verifies the password
+    // (bcrypt), rate-limits, and owns the 15-day grace/soft-delete (S5). A wrong
+    // client check must never be able to authorize deletion.
     if (confirmText !== "DELETE") {
       toast.error("Confirmation required: type DELETE exactly.");
       return;
@@ -419,7 +502,9 @@ export default function ProfileScreen() {
       // app's auth-gated root navigator swap to login; we do NOT hardcode a
       // navigate to an unverified route (a wrong name throws). If your root is
       // NOT auth-gated, set LOGIN_ROUTE above and it will be used here.
-      toast.success("Account deactivated. Log in within 15 days to reactivate.");
+      toast.success(
+        "Account deactivated. Log in within 15 days to reactivate.",
+      );
       try {
         await logout();
       } catch {}
@@ -447,13 +532,26 @@ export default function ProfileScreen() {
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.topNav}>
         <Text style={styles.navTitle}>Matrimonial Biodata</Text>
-        <TouchableOpacity
-          style={styles.navIconBtn}
-          onPress={() => navigation.navigate("Settings")}
-          accessibilityLabel="Open settings"
-        >
-          <Ionicons name="settings-outline" size={20} color={colors.heading} />
-        </TouchableOpacity>
+        <View style={styles.navRight}>
+          {/* Saved posts = the red-circled slot, left of the gear. Reuses navIconBtn so it is
+              pixel-identical to the gear; bookmark-outline matches the gear's settings-outline
+              family (Ionicons has bookmark + bookmark-outline, unlike the *-fill/-solid names
+              this file's header avoids). [SEC-HARDEN H3] safeNavigate (no-ops if not ready). */}
+          <TouchableOpacity
+            style={styles.navIconBtn}
+            onPress={() => safeNavigate(SAVED_POSTS_ROUTE)}
+            accessibilityLabel="Saved posts"
+          >
+            <Ionicons name="bookmark-outline" size={20} color={colors.heading} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.navIconBtn}
+            onPress={() => safeNavigate("Settings")}
+            accessibilityLabel="Open settings"
+          >
+            <Ionicons name="settings-outline" size={20} color={colors.heading} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView
@@ -514,7 +612,7 @@ export default function ProfileScreen() {
 
         <TouchableOpacity
           style={styles.editProfileBtn}
-          onPress={() => navigation.navigate("EditProfile")}
+          onPress={() => safeNavigate("EditProfile")} // [SEC-HARDEN H3]
           accessibilityLabel="Edit matrimonial biodata"
         >
           <Ionicons name="pencil" size={18} color="#ffffff" />
@@ -558,10 +656,7 @@ export default function ProfileScreen() {
               {safePhotos.map((photo, index) => {
                 const pid = photo.publicId;
                 return (
-                  <View
-                    key={pid || `idx-${index}`}
-                    style={styles.photoCell}
-                  >
+                  <View key={pid || `idx-${index}`} style={styles.photoCell}>
                     <TouchableOpacity
                       activeOpacity={0.9}
                       onPress={() => setLightboxIndex(index)}
@@ -592,7 +687,10 @@ export default function ProfileScreen() {
                           accessibilityLabel={`Set photo ${index + 1} as primary`}
                         >
                           {primaryBusyId === pid ? (
-                            <ActivityIndicator size="small" color={colors.heading} />
+                            <ActivityIndicator
+                              size="small"
+                              color={colors.heading}
+                            />
                           ) : (
                             <Ionicons
                               name="star-outline"
@@ -622,7 +720,11 @@ export default function ProfileScreen() {
             </View>
           ) : (
             <View style={styles.emptyPhotos}>
-              <Ionicons name="images-outline" size={40} color={colors.subtext} />
+              <Ionicons
+                name="images-outline"
+                size={40}
+                color={colors.subtext}
+              />
               <Text style={styles.emptyTitle}>Add your first photo</Text>
               <Text style={styles.emptySub}>
                 Profiles with photos are more likely to get noticed.
@@ -803,16 +905,16 @@ export default function ProfileScreen() {
                 the grace period.
               </Text>
             </View>
-            <TouchableOpacity
-              style={styles.dangerBtn}
-              onPress={() => setShowDeleteModal(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Delete account"
-            >
-              <Ionicons name="trash" size={16} color="#fff" />
-              <Text style={styles.dangerBtnTxt}>Delete Account</Text>
-            </TouchableOpacity>
           </View>
+          <TouchableOpacity
+            style={styles.dangerBtn}
+            onPress={() => setShowDeleteModal(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Delete account"
+          >
+            <Ionicons name="trash" size={16} color="#fff" />
+            <Text style={styles.dangerBtnTxt}>Delete Account</Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
 
@@ -921,7 +1023,7 @@ export default function ProfileScreen() {
                     // NOTE: intentionally NOT cleaned/capped — a password is opaque
                     // bytes the server hashes; truncating or stripping control chars
                     // client-side would change the hash and cause a false 401. Send
-                    // it raw, exactly like the web.
+                    // it raw, exactly like the web. The SERVER verifies it (S5).
                     accessibilityLabel="Confirm password"
                   />
                 </View>
@@ -957,7 +1059,8 @@ export default function ProfileScreen() {
                   styles.modalConfirm,
                   (deleteLoading ||
                     confirmText !== "DELETE" ||
-                    (!isOAuthUser && !deletePassword)) && styles.btnOff,
+                    (!isOAuthUser && !deletePassword)) &&
+                    styles.btnOff,
                 ]}
                 onPress={handleDeleteAccount}
                 disabled={
@@ -1017,6 +1120,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.inputFill,
     alignItems: "center",
     justifyContent: "center",
+  },
+  // right-side icon group: topNav is space-between (title left, this row right), and inside the
+  // row the bookmark sits immediately LEFT of the gear with the section-card's 8px rhythm.
+  navRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   scroll: { padding: 16, gap: 14, paddingBottom: 40 },
   errorBanner: {
@@ -1221,7 +1331,6 @@ const styles = StyleSheet.create({
   dangerBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
     backgroundColor: colors.danger,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -1280,7 +1389,12 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   modalBulletDot: { fontSize: 13, color: colors.subtext, width: 10 },
-  modalBulletTxt: { flex: 1, fontSize: 13, color: colors.label, lineHeight: 18 },
+  modalBulletTxt: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.label,
+    lineHeight: 18,
+  },
   modalOauthRow: {
     flexDirection: "row",
     alignItems: "center",

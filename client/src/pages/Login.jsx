@@ -86,6 +86,12 @@ function Login() {
   const activateBtnRef = useRef(null);
   const totpInputRef = useRef(null);
 
+  // Tracks when the reactivation modal was opened. Used to drop a frozen modal
+  // after the tab has been hidden for a long time. This prevents the exact bug
+  // where the user reactivates on another tab/device, then returns and still sees
+  // an old deactivated modal.
+  const reactivateOpenedAt = useRef(null);
+
   const {
     containerRef: turnstileRef,
     token: turnstileToken,
@@ -186,6 +192,56 @@ function Login() {
       cleanUrl();
     }
   }, []);
+
+  useEffect(() => {
+    if (reactivateData) {
+      reactivateOpenedAt.current = Date.now();
+    } else {
+      reactivateOpenedAt.current = null;
+    }
+  }, [reactivateData]);
+
+  // STALE-MODAL FIX: if another tab logs in or reactivates the account, this tab's
+  // reactivation modal is now stale. Close it and ask the user to sign in normally.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (
+        e.key === "accessToken" &&
+        e.newValue &&
+        reactivateData &&
+        !reactivateLoading
+      ) {
+        setReactivateData(null);
+        setReactivateError("");
+        setError("Your account is already active. Please sign in.");
+      }
+    };
+
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [reactivateData, reactivateLoading]);
+
+  // STALE-MODAL FIX: if the tab was hidden for a long time while the modal was open,
+  // the account state may have changed elsewhere. Drop the frozen modal on return.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (reactivateLoading || !reactivateData) return;
+
+      const openedAt = reactivateOpenedAt.current;
+      if (!openedAt) return;
+
+      if (Date.now() - openedAt > 60_000) {
+        setReactivateData(null);
+        setReactivateError("");
+        setError("Account status may have changed. Please sign in again.");
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [reactivateData, reactivateLoading]);
 
   useEffect(() => {
     if (!reactivateData) return;
@@ -341,9 +397,62 @@ function Login() {
         data.user?.role === "admin" ? "/admin" : "/discover",
       );
     } catch (err) {
-      setReactivateError(
-        err.response?.data?.message || "Reactivation failed. Try again.",
-      );
+      const status = err?.response?.status;
+      const msg = err?.response?.data?.message || "";
+
+      // STALE-MODAL FIX:
+      // If the account was already reactivated elsewhere, the server returns
+      // 400 "Account is not deactivated". That is not a failure for the user;
+      // it means the account is already active. Close the stale modal and ask
+      // for a normal sign-in.
+      if (status === 400 && /not deactivated/i.test(msg)) {
+        setReactivateData(null);
+        setReactivateError("");
+        setError("Your account is already active. Please sign in.");
+        return;
+      }
+
+      // If the reactivation token expired or is invalid, close the stale modal.
+      // The user must sign in again to receive a fresh server-issued offer.
+      if (status === 401 || /expired|invalid|reactivation link/i.test(msg)) {
+        setReactivateData(null);
+        setReactivateError("");
+        setError("Reactivation link expired. Please sign in again.");
+        return;
+      }
+
+      // Account state changed concurrently, e.g. another tab reactivated it.
+      if (status === 409) {
+        setReactivateData(null);
+        setReactivateError("");
+        setError("Account state changed. Please sign in again.");
+        return;
+      }
+
+      // Grace period expired / permanently deleted.
+      if (status === 410 || /permanently deleted/i.test(msg)) {
+        setReactivateData(null);
+        setReactivateError("");
+        setError(
+          "Your account has been permanently deleted. Please create a new account.",
+        );
+        toast.error("Account permanently deleted", "Error", 5000);
+        return;
+      }
+
+      // Too many reactivation attempts / rate limited.
+      if (status === 429 || /too many reactivation/i.test(msg)) {
+        setReactivateData(null);
+        setReactivateError("");
+        setError(
+          "Too many reactivation attempts. Please try again later or contact support.",
+        );
+        toast.error("Too many reactivation attempts", "Blocked", 5000);
+        return;
+      }
+
+      // Genuine reactivation failure: keep the modal open and show the error.
+      setReactivateError(msg || "Reactivation failed. Try again.");
     } finally {
       setReactivateLoading(false);
     }
@@ -352,6 +461,12 @@ function Login() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError("");
+
+    // STALE-MODAL FIX: before any fresh password login attempt, clear any modal
+    // left over from an older deactivated response. The fresh server response is
+    // the only thing allowed to re-open the modal.
+    setReactivateData(null);
+    setReactivateError("");
 
     if (turnstileEnabled && !turnstileToken) {
       setError("Please complete the security check.");
@@ -711,9 +826,27 @@ function Login() {
                     type="button"
                     className="google-signup-btn"
                     onClick={() => {
-                      const baseUrl =
-                        import.meta.env.VITE_API_URL || "http://localhost:5000";
-                      window.location.href = `${baseUrl}/auth/google`;
+                      // GOOGLE BASE FIX:
+                      // Ensure the Google login URL targets the API base correctly.
+                      // Examples:
+                      //   VITE_API_URL="/api"                  -> /api/auth/google
+                      //   VITE_API_URL="http://localhost:5000/api" -> http://localhost:5000/api/auth/google
+                      //   VITE_API_URL="http://localhost:5000"     -> http://localhost:5000/api/auth/google
+                      const raw =
+                        import.meta.env.VITE_API_URL ||
+                        "http://localhost:5000/api";
+
+                      let base = String(raw).replace(/\/+$/, "");
+
+                      if (!base || base === "/") {
+                        base = "/api";
+                      }
+
+                      if (/^https?:\/\//i.test(base) && !/\/api$/i.test(base)) {
+                        base = `${base}/api`;
+                      }
+
+                      window.location.href = `${base}/auth/google`;
                     }}
                   >
                     <svg

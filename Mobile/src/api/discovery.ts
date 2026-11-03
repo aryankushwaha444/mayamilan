@@ -1,5 +1,6 @@
 // src/api/discovery.ts
 import { api } from "./client";
+import { isObjectId } from "../utils/media"; // ✅ defense-in-depth: validate ids before they hit the wire
 
 export interface CandidateUser {
   _id: string;
@@ -49,12 +50,16 @@ export async function getDiscoveryCandidates(params?: DiscoveryQuery) {
 }
 
 export async function likeCandidate(userId: string) {
-  // ✅ SECURITY: encodeURIComponent prevents path traversal attacks
+  // ✅ SECURITY: encodeURIComponent prevents path traversal attacks; isObjectId rejects malformed
+  // ids client-side (defense-in-depth — the server re-validates via isObjId in the route).
+  if (!isObjectId(userId)) throw new Error("bad id");
   const { data } = await api.post(`/api/likes/${encodeURIComponent(userId)}`);
   return data;
 }
 
 export async function unlikeCandidate(userId: string) {
+  // ✅ SECURITY: same guard as likeCandidate (defense-in-depth; server re-validates).
+  if (!isObjectId(userId)) throw new Error("bad id");
   const { data } = await api.delete(`/api/likes/${encodeURIComponent(userId)}`);
   return data;
 }

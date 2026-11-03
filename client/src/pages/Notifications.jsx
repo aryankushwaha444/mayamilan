@@ -60,7 +60,10 @@ const NotificationItem = memo(function NotificationItem({
       closeReveal();
       return;
     }
-    navigate(`/users/${notification.sender?._id}`);
+    // system/marketing/premium notifications have sender === null (schema default); navigating to
+    // `/users/undefined` is a dead route. Only open a profile when there's a real sender id. [C2]
+    const senderId = notification.sender?._id;
+    if (senderId) navigate(`/users/${senderId}`);
   };
 
   const senderName = notification.sender?.name || "Someone";
@@ -152,8 +155,13 @@ function Notifications() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
+  // toast via ref so fetchNotifications' identity is stable -> the mount effect can't loop on an
+  // unstable AlertContext toast object (the Settings toastRef pattern). [C3]
+  const toastRef = useRef(toast);
+  useEffect(() => {
+    toastRef.current = toast;
+  }, [toast]);
 
-  // ✅ Stable fetch function
   const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
@@ -162,11 +170,11 @@ function Notifications() {
       setNotifications(data.notifications || []);
     } catch (err) {
       setError(err.response?.data?.message || "Failed to load notifications.");
-      toast.error("Failed to load notifications", "Error", 4000);
+      toastRef.current?.error?.("Failed to load notifications", "Error", 4000);
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, []); // stable: reads toast via ref [C3]
 
   // ✅ Correct dependency array + mark all as read on mount
   useEffect(() => {
@@ -186,12 +194,23 @@ function Notifications() {
   useEffect(() => {
     if (!socket) return;
 
+    // Action strings MUST match the server (controller + socket emit "clear_all"/"mark_all_read"/
+    // "mark_read"/"delete"/"new"); the old code matched "clear" (never emitted) and ignored the read
+    // actions, so the list desynced after a clear/read. [C1]
     const handleChange = ({ action, notificationId, notification }) => {
-      if (action === "clear") {
+      if (action === "clear_all") {
         setNotifications([]);
       } else if (action === "delete") {
         setNotifications((prev) =>
-          prev.filter((n) => n._id !== notificationId)
+          prev.filter((n) => n._id !== notificationId),
+        );
+      } else if (action === "mark_all_read") {
+        setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      } else if (action === "mark_read") {
+        setNotifications((prev) =>
+          prev.map((n) =>
+            n._id === notificationId ? { ...n, isRead: true } : n,
+          ),
         );
       } else if (action === "new" && notification) {
         setNotifications((prev) => {
@@ -211,7 +230,7 @@ function Notifications() {
     async (notification) => {
       const previousNotifications = [...notifications];
       setNotifications((prev) =>
-        prev.filter((n) => n._id !== notification._id)
+        prev.filter((n) => n._id !== notification._id),
       );
       window.dispatchEvent(new CustomEvent("notifications:read"));
 
@@ -222,7 +241,7 @@ function Notifications() {
         toast.error("Failed to delete notification", "Error", 3000);
       }
     },
-    [notifications, toast]
+    [notifications, toast],
   );
 
   // ✅ Clear all

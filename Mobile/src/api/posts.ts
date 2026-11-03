@@ -125,6 +125,23 @@ export async function togglePostSave(postId: string) {
   return data;
 }
 
+// GET the current user's saved posts. Path follows THIS file's convention (/api/posts/...); web's
+// postService.getSavedPosts() returned { posts } and the server PostSave model + {user:1,createdAt:-1}
+// index order them newest-save-first. CONFIRM the exact sub-path vs server/routes/post.routes.js (it
+// could be /api/posts/saved vs /api/saved vs /api/users/me/saved) — a wrong one 404s LOUDLY (the
+// screen's error banner), never a silent empty list. Envelope is read defensively (data?.data ?? data)
+// exactly like createFeedPost above, so {posts} or {data:{posts}} or a bare array all work.
+export async function getSavedPosts(
+  page = 1,
+  limit = 20,
+): Promise<{ posts: FeedPost[]; total: number }> {
+  const { data } = await api.get("/api/posts/saved", { params: { page, limit } });
+  const d: any = (data as any)?.data ?? data;
+  const posts = Array.isArray(d?.posts) ? d.posts : Array.isArray(d) ? d : [];
+  const total = Number(d?.total ?? posts.length) || posts.length;
+  return { posts, total };
+}
+
 // NEW — shapes read verbatim off web postService (#1), not guessed.
 export async function getShareTargets(): Promise<any> {
   const { data } = await api.get("/api/posts/share-targets");

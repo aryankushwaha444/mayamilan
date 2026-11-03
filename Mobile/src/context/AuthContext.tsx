@@ -80,34 +80,13 @@ function sanitizeMerge<T extends Record<string, unknown>>(
   return out as Partial<T>;
 }
 
-/* Normalized auth error shape. `reactivation` is the SINGLE allowlisted
- * structured signal restored through the enumeration-defense layer below; it is
- * present ONLY when the server explicitly authorized reactivation. Everything
- * else about the raw error stays stripped. */
 type NormAuthError = Error & {
   status?: number;
   code?: string;
-  /* Allowlisted reactivation offer (server-issued, single-purpose, re-validated
-   * server-side on POST /auth/reactivate). Attached ONLY on 403/deactivated +
-   * canReactivate===true. The raw `.response` and the server `message` remain
-   * stripped, so account-enumeration via response text is still blocked. */
+  twoFactor?: { tempToken: string | null; isOAuth: boolean };
   reactivation?: ReactivateData;
 };
 
-/* Normalize any thrown error into a SAFE shape: a generic message + a
- * numeric status/code for branching, and crucially NO `.response` — so a
- * screen that does `err?.response?.data?.message` gets `undefined` and
- * falls back to its own generic copy instead of leaking server text
- * (account enumeration / internal detail).
- *
- * EXCEPTION (the one allowlist): when the server explicitly authorized
- * reactivation (403/deactivated + canReactivate===true), we attach ONLY the
- * sanitized offer (extractReactivationOffer) as `norm.reactivation`. This is
- * strictly narrower than the web's raw err.response.data read and matches the
- * file's own allowlist philosophy (NON_MERGEABLE / sanitizeMerge). Suppressing
- * the offer would be an availability bug, not a security win, because the token
- * is server-issued and re-validated server-side. Every OTHER flag remains
- * collapsed to the safe generic = fail-closed. */
 function normalizeAuthError(err: unknown): NormAuthError {
   const e = err as any;
   const status: number | undefined = e?.response?.status;
@@ -134,6 +113,13 @@ function normalizeAuthError(err: unknown): NormAuthError {
     const offer = extractReactivationOffer(rd);
     if (offer) norm.reactivation = offer;
   }
+  if (status === 401 && rd?.requires2FA === true) {
+    norm.twoFactor = {
+      tempToken:
+        typeof rd.tempToken === "string" && rd.tempToken ? rd.tempToken : null,
+      isOAuth: rd.isOAuth2FA === true,
+    };
+  }
   return norm;
 }
 
@@ -158,15 +144,15 @@ type AuthState = {
     _formLoadTime?: number;
   }) => Promise<void>;
   loginWithGoogle: (idToken: string) => Promise<void>;
-  /* Reactivate a deactivated account inside the grace window using the
-   * server-issued token from the login 403. Performs the SAME session
-   * side-effects as login()/register()/loginWithGoogle() (saveToken + setUser +
-   * connectSocket + setLoading(false) + generation bump) so the auth-gated root
-   * swaps to the app with NO navigation from the caller. The reactivationToken
-   * is consumed once for the POST and dropped (never persisted, never logged).
-   * Throws normalizeAuthError on failure (safe copy; the screen shows it inside
-   * the reactivation modal). */
   reactivate: (reactivationToken: string) => Promise<void>;
+  /* Complete a login that the server gated on 2FA. POSTs the TOTP/backup code (+ the pending
+   * tempToken when the client received one; otherwise the server falls back to its httpOnly
+   * cookie) to /login/2fa or /oauth/2fa, then performs the SAME session side-effects as
+   * login/register/loginWithGoogle/reactivate. Throws a SAFE local message by status. */
+  completeTwoFactor: (
+    totpCode: string,
+    opts?: { tempToken?: string | null; isOAuth?: boolean },
+  ) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -343,6 +329,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [bump],
   );
 
+  const completeTwoFactor = useCallback(
+    async (
+      totpCode: string,
+      opts: { tempToken?: string | null; isOAuth?: boolean } = {},
+    ) => {
+      const code = String(totpCode || "").replace(/[-\s]/g, "");
+      if (!/^\d{6,10}$/.test(code)) {
+        const e = new Error("Enter your 6-digit code.") as NormAuthError;
+        e.status = 400;
+        throw e;
+      }
+      bump();
+      try {
+        const body: Record<string, unknown> = { totpCode: code };
+        if (opts.tempToken) body.tempToken = opts.tempToken; // else server reads the cookie
+        const res = await api.post(
+          opts.isOAuth ? "/api/auth/oauth/2fa" : "/api/auth/login/2fa",
+          body,
+        );
+        const token: string | undefined =
+          res?.data?.token ?? res?.data?.accessToken;
+        const u: AuthUser | undefined = res?.data?.user;
+        if (!token) throw new Error("2FA response missing token");
+        await saveToken(token);
+        setUser(u ?? null);
+        setLoading(false);
+        await connectSocket();
+      } catch (err: any) {
+        // SAFE local messages by status (the 2FA verify responses are not enumeration-sensitive —
+        // the caller already passed password/Google — but we still never echo raw server text).
+        const status = err?.response?.status;
+        const e = new Error(
+          status === 429
+            ? "Too many failed attempts. Try again later."
+            : status === 401
+              ? "Invalid code, or the sign-in step expired. Try again, or go back and sign in."
+              : status === 400
+                ? "Code and sign-in session are required."
+                : "Something went wrong. Please try again.",
+        ) as NormAuthError;
+        e.status = status;
+        throw e;
+      }
+    },
+    [bump],
+  );
+
   const logout = useCallback(async () => {
     bump();
     try {
@@ -384,6 +417,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       register,
       loginWithGoogle,
       reactivate,
+      completeTwoFactor,
       logout,
       refreshProfile,
       refresh: refreshProfile,
@@ -396,6 +430,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       register,
       loginWithGoogle,
       reactivate,
+      completeTwoFactor,
       logout,
       refreshProfile,
       updateUserState,

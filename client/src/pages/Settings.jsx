@@ -72,9 +72,18 @@ function Settings() {
   const [twoFa, setTwoFa] = useState({
     enabled: false,
     backupCodesRemaining: 0,
+    backupCodesTotal: 0,
+    lowBackupCodes: false,
+    backupCodesExhausted: false,
     reauthRequired: false, // ✅ from server
     reauthMethod: null, // ✅ 'password' | 'turnstile' | null
   });
+  // ✅ Manage modal (mobile parity): status + regenerate + disable(delegates to the existing disable
+  // modal). Composes the working inline modals; does NOT duplicate their logic.
+  const [manageOpen, setManageOpen] = useState(false);
+  const [manageStage, setManageStage] = useState("status"); // 'status' | 'regen'
+  const [regenCode, setRegenCode] = useState("");
+  const [regenPassword, setRegenPassword] = useState("");
   const [sessions, setSessions] = useState([]);
   const [securityLoading, setSecurityLoading] = useState(false);
 
@@ -104,6 +113,7 @@ function Settings() {
   const setupModalRef = useRef(null);
   const backupModalRef = useRef(null);
   const disableModalRef = useRef(null);
+  const manageModalRef = useRef(null);
   const verifyInputRef = useRef(null);
   const turnstileElRef = useRef(null);
   const turnstileWidgetIdRef = useRef(null);
@@ -131,7 +141,7 @@ function Settings() {
       const data = await getBlockedUsers(query);
       if (id !== blockedReqRef.current) return;
       setBlockedUsers(
-        Array.isArray(data?.blockedUsers) ? data.blockedUsers : []
+        Array.isArray(data?.blockedUsers) ? data.blockedUsers : [],
       );
       setBlockedTotal(Number(data?.total) || 0);
     } catch (err) {
@@ -139,7 +149,7 @@ function Settings() {
       toastRef.current?.error?.(
         err.response?.data?.message || "Failed to load blocked users",
         "Error",
-        4000
+        4000,
       );
     } finally {
       if (id === blockedReqRef.current) setBlockedLoading(false);
@@ -164,7 +174,7 @@ function Settings() {
       toastRef.current?.success?.(
         `${unblockTarget.name} has been unblocked`,
         "Unblocked",
-        3000
+        3000,
       );
       setUnblockTarget(null);
       loadBlocked(search);
@@ -172,7 +182,7 @@ function Settings() {
       toastRef.current?.error?.(
         err.response?.data?.message || "Failed to unblock",
         "Error",
-        4000
+        4000,
       );
     } finally {
       unblockingRef.current = false;
@@ -193,11 +203,14 @@ function Settings() {
       setTwoFa({
         enabled: !!faRes?.data?.enabled,
         backupCodesRemaining: Number(faRes?.data?.backupCodesRemaining) || 0,
+        backupCodesTotal: Number(faRes?.data?.backupCodesTotal) || 0,
+        lowBackupCodes: !!faRes?.data?.lowBackupCodes,
+        backupCodesExhausted: !!faRes?.data?.backupCodesExhausted,
         reauthRequired: !!faRes?.data?.reauthRequired, // ✅
         reauthMethod: faRes?.data?.reauthMethod || null, // ✅
       });
       setSessions(
-        Array.isArray(sessRes?.data?.sessions) ? sessRes.data.sessions : []
+        Array.isArray(sessRes?.data?.sessions) ? sessRes.data.sessions : [],
       );
     } catch (err) {
       if (id !== securityReqRef.current) return;
@@ -224,13 +237,13 @@ function Settings() {
         const data = await searchBlockableUsers(q);
         if (id !== blockSearchReqRef.current) return;
         const blockedIds = new Set(
-          (blockedUsersRef.current || []).map((u) => u._id)
+          (blockedUsersRef.current || []).map((u) => u._id),
         );
         setBlockResults(
           (Array.isArray(data?.users) ? data.users : []).map((u) => ({
             ...u,
             isBlocked: blockedIds.has(u._id),
-          }))
+          })),
         );
       } catch {
         if (id === blockSearchReqRef.current) setBlockResults([]);
@@ -269,13 +282,13 @@ function Settings() {
         (Array.isArray(searchData?.users) ? searchData.users : []).map((u) => ({
           ...u,
           isBlocked: newBlockedIds.has(u._id),
-        }))
+        })),
       );
     } catch (err) {
       toastRef.current?.error?.(
         err.response?.data?.message || "Action failed",
         "Error",
-        4000
+        4000,
       );
     } finally {
       togglingRef.current.delete(target._id);
@@ -304,7 +317,7 @@ function Settings() {
         toastRef.current?.error?.(
           d?.message || "Failed to start 2FA setup",
           "Error",
-          4000
+          4000,
         );
         setSetupStage(null);
       }
@@ -342,7 +355,7 @@ function Settings() {
       if (cancelled || !ts || !TS_SITEKEY || !turnstileElRef.current) {
         if (!cancelled)
           setSetupFactorErr(
-            "Security check unavailable. Wire the Turnstile widget (sitekey) to enable 2FA for Google accounts in production."
+            "Security check unavailable. Wire the Turnstile widget (sitekey) to enable 2FA for Google accounts in production.",
           );
         return;
       }
@@ -411,11 +424,19 @@ function Settings() {
       toastRef.current?.error?.(
         err.response?.data?.message || "Invalid code",
         "Error",
-        4000
+        4000,
       );
     } finally {
       setTwoFaBusy(false);
     }
+  };
+
+  // ✅ Network guard (mobile parity): a transport/gateway failure means the server NEVER processed the
+  // code -> no lockout strike ticked, but the typed TOTP has rotated -> CLEAR it so a re-tap can't
+  // become a real 401 that burns one of the 3 strikes (checkLockout). True = handled as transport.
+  const isTransportFailure = (err) => {
+    const st = err?.response?.status;
+    return st == null || st === 502 || st === 503 || st === 504;
   };
 
   const handleDisable2FA = async () => {
@@ -434,7 +455,17 @@ function Settings() {
         toastRef.current?.warning?.(
           "Request expired. Please try again.",
           "Session expired",
-          3000
+          3000,
+        );
+        setTwoFaBusy(false);
+        return;
+      }
+      if (isTransportFailure(err)) {
+        setDisableCode("");
+        toastRef.current?.warning?.(
+          "Couldn't reach the server. Your code is still valid — open your authenticator, type the CURRENT code, and tap Disable again.",
+          "Network",
+          5000,
         );
         setTwoFaBusy(false);
         return;
@@ -442,13 +473,70 @@ function Settings() {
       toastRef.current?.error?.(
         err.response?.data?.message || "Failed to disable 2FA",
         "Error",
-        4000
+        4000,
       );
     } finally {
       setTwoFaBusy(false);
     }
   };
 
+  // ✅ Regenerate backup codes — the one mobile-parity capability web was missing. Reuses the existing
+  // backup-codes modal to show the new codes and loadSecurity() to refresh the card counts. Same body
+  // rules as disable (totpCode required; password only for local), per the certified controller.
+  const handleRegenerate = async () => {
+    if (!regenCode) {
+      toastRef.current?.error?.(
+        "Enter your current 2FA or backup code.",
+        "Error",
+        3000,
+      );
+      return;
+    }
+    setTwoFaBusy(true);
+    try {
+      const payload = { totpCode: regenCode };
+      if (isLocalUser && regenPassword) payload.password = regenPassword;
+      const { data } = await api.post("/2fa/regenerate-backup", payload);
+      setManageOpen(false);
+      setManageStage("status");
+      setRegenCode("");
+      setRegenPassword("");
+      setBackupCodes(Array.isArray(data?.backupCodes) ? data.backupCodes : []);
+      loadSecurity();
+      toastRef.current?.success?.(
+        "New backup codes generated. Save them now!",
+        "2FA",
+        4000,
+      );
+    } catch (err) {
+      if (err.response?.data?.signatureExpired) {
+        toastRef.current?.warning?.(
+          "Request expired. Please try again.",
+          "Session expired",
+          3000,
+        );
+        setTwoFaBusy(false);
+        return;
+      }
+      if (isTransportFailure(err)) {
+        setRegenCode("");
+        toastRef.current?.warning?.(
+          "Couldn't reach the server. Your code is still valid — open your authenticator, type the CURRENT code, and tap Regenerate again.",
+          "Network",
+          5000,
+        );
+        setTwoFaBusy(false);
+        return;
+      }
+      toastRef.current?.error?.(
+        err.response?.data?.message || "Failed to regenerate backup codes",
+        "Error",
+        4000,
+      );
+    } finally {
+      setTwoFaBusy(false);
+    }
+  };
   const revokeSession = async (id) => {
     if (!id || revokingRef.current.has(id)) return;
     revokingRef.current.add(id);
@@ -462,7 +550,7 @@ function Settings() {
       toastRef.current?.error?.(
         err.response?.data?.message || "Failed to revoke session",
         "Error",
-        4000
+        4000,
       );
     } finally {
       revokingRef.current.delete(id);
@@ -480,7 +568,7 @@ function Settings() {
           ? `${data.sessionsRevoked} other session(s) revoked`
           : "All other sessions revoked",
         "Success",
-        3000
+        3000,
       );
       setRevokeOthersConfirm(false);
       loadSecurity();
@@ -488,7 +576,7 @@ function Settings() {
       toastRef.current?.error?.(
         err.response?.data?.message || "Failed to revoke sessions",
         "Error",
-        4000
+        4000,
       );
     } finally {
       setRevokeOthersLoading(false);
@@ -506,11 +594,12 @@ function Settings() {
           if (isOpen === "setup") closeSetup();
           else if (isOpen === "backup") setBackupCodes(null);
           else if (isOpen === "disable") setDisableModal(false);
+          else if (isOpen === "manage") setManageOpen(false);
           return;
         }
         if (e.key === "Tab" && modalRef?.current) {
           const focusable = modalRef.current.querySelectorAll(
-            'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
           );
           const first = focusable[0];
           const last = focusable[focusable.length - 1];
@@ -537,11 +626,11 @@ function Settings() {
   useModalFocusTrap(
     setupStage ? "setup" : null,
     setupModalRef,
-    setupFactorKind === "password" ? null : verifyInputRef
+    setupFactorKind === "password" ? null : verifyInputRef,
   );
   useModalFocusTrap(backupCodes ? "backup" : null, backupModalRef, null);
   useModalFocusTrap(disableModal ? "disable" : null, disableModalRef, null);
-
+  useModalFocusTrap(manageOpen ? "manage" : null, manageModalRef, null);
   return (
     <>
       <SEO
@@ -607,17 +696,26 @@ function Settings() {
                     </h5>
                     <p className="text-muted mb-0 small">
                       {twoFa.enabled
-                        ? `Enabled · ${twoFa.backupCodesRemaining} backup codes remaining`
+                        ? `Enabled · ${twoFa.backupCodesRemaining}/${twoFa.backupCodesTotal} backup codes remaining${
+                            twoFa.backupCodesExhausted
+                              ? " (none left — regenerate)"
+                              : twoFa.lowBackupCodes
+                                ? " (low — regenerate soon)"
+                                : ""
+                          }`
                         : "Add an extra layer of protection to your account"}
                     </p>
                   </div>
                   {twoFa.enabled ? (
                     <button
-                      className="btn btn-outline-danger"
-                      onClick={() => setDisableModal(true)}
+                      className="btn btn-success"
+                      onClick={() => {
+                        setManageStage("status");
+                        setManageOpen(true);
+                      }}
                       disabled={twoFaBusy}
                     >
-                      Disable 2FA
+                      Manage
                     </button>
                   ) : (
                     <button
@@ -1179,6 +1277,140 @@ function Settings() {
                 {twoFaBusy ? "Disabling..." : "Disable 2FA"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ═══ MANAGE 2FA MODAL (mobile parity: status + regenerate + disable) ═══ */}
+      {manageOpen && (
+        <div
+          className="settings-modal-overlay"
+          onClick={() => !twoFaBusy && setManageOpen(false)}
+        >
+          <div
+            ref={manageModalRef}
+            className="settings-modal settings-modal-padded"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="manage-2fa-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {manageStage === "status" ? (
+              <div className="text-center">
+                <h5 id="manage-2fa-title" className="fw-bold mb-2">
+                  Two-Factor Authentication
+                </h5>
+                <p className="text-success small mb-1">
+                  <i className="bi bi-check-circle me-1" aria-hidden="true"></i>
+                  2FA is enabled.
+                </p>
+                <p className="text-muted small mb-3">
+                  Backup codes remaining:{" "}
+                  <strong className="text-body">
+                    {twoFa.backupCodesRemaining}/{twoFa.backupCodesTotal}
+                  </strong>
+                  {twoFa.backupCodesExhausted
+                    ? " (none left — regenerate)"
+                    : twoFa.lowBackupCodes
+                      ? " (low — regenerate soon)"
+                      : ""}
+                </p>
+                <div className="d-grid gap-2">
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setRegenCode("");
+                      setRegenPassword("");
+                      setManageStage("regen");
+                    }}
+                    disabled={twoFaBusy}
+                  >
+                    Regenerate backup codes
+                  </button>
+                  <button
+                    className="btn btn-outline-danger"
+                    onClick={() => {
+                      setManageOpen(false);
+                      setDisableModal(true);
+                    }}
+                    disabled={twoFaBusy}
+                  >
+                    Disable 2FA
+                  </button>
+                  <button
+                    className="btn btn-outline-secondary"
+                    onClick={() => setManageOpen(false)}
+                    disabled={twoFaBusy}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <h5 id="manage-2fa-title" className="fw-bold mb-3">
+                  Regenerate backup codes
+                </h5>
+                <p className="text-muted small mb-3">
+                  Enter a current 6-digit code (or an unused backup code)
+                  {isLocalUser ? " and your password" : ""} to confirm.
+                </p>
+                {isLocalUser && (
+                  <>
+                    <label
+                      htmlFor="regen-password"
+                      className="form-label small fw-semibold"
+                    >
+                      Password
+                    </label>
+                    <input
+                      id="regen-password"
+                      type="password"
+                      className="form-control mb-3"
+                      value={regenPassword}
+                      onChange={(e) => setRegenPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      autoComplete="current-password"
+                      disabled={twoFaBusy}
+                    />
+                  </>
+                )}
+                <label
+                  htmlFor="regen-code"
+                  className="form-label small fw-semibold"
+                >
+                  Current 2FA code (or backup code)
+                </label>
+                <input
+                  id="regen-code"
+                  type="text"
+                  className="form-control mb-3"
+                  value={regenCode}
+                  onChange={(e) => setRegenCode(e.target.value)}
+                  placeholder="000000 or XXXXX-XXXXX"
+                  autoComplete="one-time-code"
+                  disabled={twoFaBusy}
+                />
+                <div className="d-flex gap-2">
+                  <button
+                    className="btn btn-outline-secondary flex-fill"
+                    onClick={() => setManageStage("status")}
+                    disabled={twoFaBusy}
+                  >
+                    Back
+                  </button>
+                  <button
+                    className="btn btn-primary flex-fill"
+                    onClick={handleRegenerate}
+                    disabled={
+                      twoFaBusy || !regenCode || (isLocalUser && !regenPassword)
+                    }
+                  >
+                    {twoFaBusy ? "Regenerating..." : "Regenerate"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

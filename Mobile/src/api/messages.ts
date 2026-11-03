@@ -1,6 +1,7 @@
 // src/api/messages.ts
 import { api } from "./client";
 import { Platform } from "react-native";
+import { isObjectId } from "../utils/media";
 
 export interface MessageUser {
   _id: string;
@@ -76,7 +77,7 @@ export async function fetchConversations(): Promise<{
 
 export async function fetchMessages(
   conversationId: string,
-  page = 1
+  page = 1,
 ): Promise<{ messages: ChatMessage[]; total: number; pagination: any }> {
   const { data } = await api.get(`/api/messages/${conversationId}`, {
     params: { page },
@@ -88,7 +89,7 @@ export async function sendChatMessage(
   conversationId: string,
   content: string,
   type = "text",
-  attachment?: any
+  attachment?: any,
 ) {
   const { data } = await api.post(`/api/messages/${conversationId}`, {
     text: content,
@@ -105,7 +106,7 @@ export async function createConversation(matchId: string) {
 
 export async function deleteConversation(conversationId: string) {
   const { data } = await api.delete(
-    `/api/messages/conversations/${conversationId}`
+    `/api/messages/conversations/${conversationId}`,
   );
   return data;
 }
@@ -113,7 +114,7 @@ export async function deleteConversation(conversationId: string) {
 // ✅ ADDED: Delete message function (matches backend route)
 export async function deleteMessage(
   messageId: string,
-  scope: "me" | "everyone" = "me"
+  scope: "me" | "everyone" = "me",
 ) {
   const { data } = await api.delete(`/api/messages/${messageId}`, {
     params: { scope },
@@ -121,12 +122,11 @@ export async function deleteMessage(
   return data;
 }
 
-
 export async function uploadChatAttachment(
   conversationId: string,
   fileUri: string,
   mimeType: string,
-  fileName: string
+  fileName: string,
 ): Promise<{ success: boolean; attachment: any }> {
   const formData = new FormData();
   formData.append("file", {
@@ -140,5 +140,29 @@ export async function uploadChatAttachment(
     headers: { "Content-Type": "multipart/form-data" },
     timeout: 60000,
   });
+  return data;
+}
+
+export async function fetchUnreadMessageCount(): Promise<{ count: number }> {
+  const { data } = await api.get("/api/messages/unread-count");
+  const d: any = (data as any)?.data ?? data;
+  return { count: Number(d?.count) || 0 };
+}
+
+// READ RECEIPT — the ONLY server path that clears a conversation's unread count
+// (message.controller.js markMessageAsRead: bulk-marks inbound up to this message as
+// read+delivered, zeroes unreadCount[me], emits messages_read + unread_updated). Web
+// ChatWindow.jsx calls this for every pending inbound message; mobile never did, which is
+// why the bubble/badge survived reading. Endpoint is recipient-bound server-side
+// (receiver: me), so a forged id can only 404 — never clears someone else's count.
+export async function markMessageAsRead(messageId: string) {
+  if (!isObjectId(messageId)) throw new Error("bad id");
+  const { data } = await api.patch(`/api/messages/${messageId}/read`);
+  return data;
+}
+
+export async function markMessageAsDelivered(messageId: string) {
+  if (!isObjectId(messageId)) throw new Error("bad id");
+  const { data } = await api.patch(`/api/messages/${messageId}/delivered`);
   return data;
 }

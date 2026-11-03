@@ -1,5 +1,5 @@
 // src/screens/MessagesScreen.tsx
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -14,11 +14,11 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { colors, brand, radius, cardShadow } from "../../theme";
 import { fetchConversations, ConversationSummary } from "../../api/messages";
 import { messagePreview } from "../../utils/preview";
-
+import { avatarDeliveryUrl } from "../../utils/media";
 // ✅ Secure default avatar fallback
 const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
 
@@ -65,10 +65,16 @@ export default function MessagesScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
+  // Refetch whenever the list regains focus (returning from ChatDetail, switching tabs, app
+  // foreground). The old mount-only fetch left a STALE unread bubble: after reading a conversation
+  // the server had cleared its count, but this screen never re-asked, so the row kept showing "1"
+  // (the exact reported symptom). useFocusEffect also fires on first focus, so it REPLACES the mount
+  // effect (no double-fetch). Server-truth only: we never clear the bubble optimistically.
+  useFocusEffect(
+    useCallback(() => {
+      void loadData(false);
+    }, [loadData]),
+  );
   const handleRefresh = () => {
     loadData(true);
   };
@@ -79,18 +85,14 @@ export default function MessagesScreen() {
     return userName.toLowerCase().includes(search.toLowerCase());
   });
 
-  // ✅ Secure photo URL helper with fallback
-  const getPhotoUrl = (photos?: Array<{ url?: string }>) => {
-    if (photos && photos.length > 0 && photos[0]?.url) {
-      const url = photos[0].url;
-      if (
-        typeof url === "string" &&
-        (url.startsWith("http://") || url.startsWith("https://"))
-      ) {
-        return { uri: url };
-      }
-    }
-    return DEFAULT_AVATAR;
+  // Gate every conversation avatar through the SHARED media choke point (https + host
+  // allowlist + f_webp delivery). The old http://||https:// prefix check bypassed the gate and
+  // would render any host the server returned; blocked/ungated urls fall back to the bundled
+  // avatar, exactly like ProfileScreen/PostCard behave.
+  const getPhotoUrl = (photos?: Array<{ url?: string; isPrimary?: boolean }>) => {
+    const raw = photos?.find((p) => p?.isPrimary)?.url || photos?.[0]?.url || null;
+    const gated = typeof raw === "string" ? avatarDeliveryUrl(raw) : null;
+    return gated ? { uri: gated } : DEFAULT_AVATAR;
   };
 
   // ✅ Safe time formatting

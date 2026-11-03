@@ -1,5 +1,5 @@
 // src/navigation/MainTabNavigator.tsx
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { Platform, View, StyleSheet } from "react-native";
@@ -10,10 +10,28 @@ import MatchesScreen from "../screens/main/MatchesScreen";
 import FeedScreen from "../screens/main/FeedScreen";
 import NotificationsScreen from "../screens/main/NotificationsScreen";
 import ProfileScreen from "../screens/main/ProfileScreen";
+import { getUnreadCount } from "../api/notifications";
 
 const Tab = createBottomTabNavigator();
 
 export default function MainTabNavigator() {
+  // Truthful tab badge: fetched once from the server's indexed unread-count query on mount.
+  // Replaces the hardcoded `3`. The Notifications screen also writes this option after its own
+  // mutations (navigation.setOptions), so both writers stay truthful; last writer wins, neither
+  // fabricates. 0 -> undefined hides the badge.
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    getUnreadCount()
+      .then(({ count }) => {
+        if (alive) setUnread(count);
+      })
+      .catch(() => {}); // blip -> keep 0/hidden, never a wrong number
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   return (
     <Tab.Navigator
       screenOptions={{
@@ -86,7 +104,7 @@ export default function MainTabNavigator() {
         component={NotificationsScreen}
         options={{
           tabBarLabel: "Alerts",
-          tabBarBadge: 3,
+          tabBarBadge: unread || undefined, // 0 -> hidden; otherwise the real count
           tabBarBadgeStyle: {
             backgroundColor: brand.to,
             fontSize: 9,
