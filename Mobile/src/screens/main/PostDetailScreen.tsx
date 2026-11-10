@@ -30,6 +30,7 @@ import {
   postDeliveryUrl,
   avatarDeliveryUrl,
 } from "../../utils/media";
+import Loader from "../../components/ui/Loader";
 
 const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
 const DEV = typeof __DEV__ !== "undefined" && __DEV__;
@@ -117,8 +118,7 @@ export default function PostDetailScreen() {
   if (loading) {
     return (
       <View style={[st.center, { paddingTop: insets.top }]}>
-        <ActivityIndicator size="large" color={colors.iconTint} />
-        <Text style={st.muted}>Loading post…</Text>
+        <Loader full text="Loading post" icon="document-text" />
       </View>
     );
   }

@@ -22,7 +22,7 @@ export interface PostImage {
 export interface PostAuthor {
   _id: string;
   name: string;
-  photos?: Array<{ url: string; isPrimary?: boolean }>;
+  photos?: { url: string; isPrimary?: boolean }[];
   occupation?: string;
   isVerified?: boolean;
 }

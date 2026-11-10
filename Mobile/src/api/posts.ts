@@ -14,7 +14,7 @@ export interface FeedPost {
   author: {
     _id: string;
     name: string;
-    photos?: Array<{ url: string; isPrimary?: boolean }>;
+    photos?: { url: string; isPrimary?: boolean }[];
     occupation?: string;
     isVerified?: boolean;
   };
@@ -37,8 +37,8 @@ export interface FeedComment {
   _id: string;
   // server Comment model field is `content` (web addComment posts { content })
   content: string;
-  author?: { _id: string; name: string; photos?: Array<{ url: string }> };
-  user?: { _id: string; name: string; photos?: Array<{ url: string }> };
+  author?: { _id: string; name: string; photos?: { url: string }[] };
+  user?: { _id: string; name: string; photos?: { url: string }[] };
   createdAt: string;
 }
 

@@ -46,7 +46,7 @@ export default function RegisterScreen() {
     reset: resetTurnstile,
   } = useTurnstile();
   // Form Load Time for security
-  const [formLoadTime] = useState(Date.now());
+  const [formLoadTime] = useState(() => Date.now());
 
   // Step 1: Account
   const [name, setName] = useState("");

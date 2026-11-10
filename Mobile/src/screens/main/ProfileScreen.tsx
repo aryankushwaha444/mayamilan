@@ -75,7 +75,7 @@ import { useAlert } from "../../context/AlertContext";
 import { getMyProfile } from "../../api/user";
 import { api } from "../../api/client";
 import { resolveSafeMediaUrl, postDeliveryUrl } from "../../utils/media";
-
+import Loader from "../../components/ui/Loader";
 // depth-2 (src/screens/main/) => 3 hops to Mobile/assets
 const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
 
@@ -291,7 +291,7 @@ export default function ProfileScreen() {
       });
     }
     return out;
-  }, [profile?.photos]);
+  }, [profile]);
 
   const photoCount = safePhotos.length;
   const primaryPhoto =
@@ -340,7 +340,7 @@ export default function ProfileScreen() {
       .map((i: unknown) => cleanToken(i, 40))
       .filter(Boolean)
       .slice(0, 20);
-  }, [profile?.interests]);
+  }, [profile]);
 
   const applyPhotoPayload = useCallback(
     (payload: any) => {
@@ -522,8 +522,7 @@ export default function ProfileScreen() {
   if (loading) {
     return (
       <View style={[styles.center, { paddingTop: insets.top }]}>
-        <ActivityIndicator size="large" color={brand.to} />
-        <Text style={styles.centerSub}>Loading your profile…</Text>
+        <Loader full text="Loading your profile" icon="person" />
       </View>
     );
   }

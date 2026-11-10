@@ -20,13 +20,13 @@ export type AuthUser = {
     | "friendship"
     | "not-sure";
   interests?: string[];
-  photos?: Array<{
+  photos?: {
     url: string;
     isPrimary?: boolean;
     publicId?: string;
     hash?: string;
     uploadedAt?: string;
-  }>;
+  }[];
   location?: {
     city?: string;
     country?: string;

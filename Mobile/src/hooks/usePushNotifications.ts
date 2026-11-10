@@ -98,7 +98,7 @@ export function usePushNotifications(options?: {
       return Object.keys(out).length ? out : null;
     };
 
-    const subs: Array<{ remove: () => void }> = [];
+    const subs: { remove: () => void }[] = [];
     try {
       // tapped while app was backgrounded/closed
       const resp = Notifications.getLastNotificationResponseAsync?.();

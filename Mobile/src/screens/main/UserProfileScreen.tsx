@@ -38,6 +38,7 @@ import {
   isSafeMediaUrl,
   normalizeMediaUrl,
 } from "../../utils/media";
+import Loader from "../../components/ui/Loader";
 
 const { width } = Dimensions.get("window");
 
@@ -146,7 +147,7 @@ export default function UserProfileScreen() {
         };
       })
       .filter(Boolean) as SafePhoto[];
-  }, [profile?.photos]);
+  }, [profile]);
 
   const displayName = cleanText(profile?.name, 60) || "Member";
   const displayOccupation =
@@ -309,8 +310,7 @@ export default function UserProfileScreen() {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={brand.from} />
-          <Text style={styles.loadingText}>Loading profile...</Text>
+          <Loader full text="Loading profile" icon="person" />
         </View>
       </View>
     );
@@ -602,9 +602,16 @@ export default function UserProfileScreen() {
         {isMatched && !isBlocked && (
           <TouchableOpacity
             style={styles.messageButton}
-            onPress={() =>
-              navigation.navigate("ChatDetail", { userId: targetId })
-            }
+            onPress={() => {
+              const cid = isObjectId((profile as any)?.conversationId)
+                ? (profile as any).conversationId
+                : undefined;
+              navigation.navigate("ChatDetail", {
+                conversation: cid
+                  ? { _id: cid, participants: [profile] }
+                  : { participants: [profile] },
+              });
+            }}
             activeOpacity={0.8}
             accessibilityLabel="Message user"
           >

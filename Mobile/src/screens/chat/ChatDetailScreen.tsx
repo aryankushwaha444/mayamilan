@@ -15,7 +15,6 @@ import {
   TouchableOpacity,
   Platform,
   KeyboardAvoidingView,
-  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
@@ -40,11 +39,10 @@ import type { SendPayload } from "../../components/chat";
 
 // ✅ Pure helpers + the security gate. These are the SAME modules MessageBubble /
 //    VoiceBubble / CallRow already import, so this adds no new dependency class.
-import { formatTime, formatDateSeparator } from "../../utils/date";
+import { formatDateSeparator } from "../../utils/date";
 import { isSafeMediaUrl, isObjectId } from "../../utils/media";
 
-import { uploadChatAttachment } from "../../api/messages";
-import {
+import { uploadChatAttachment ,
   fetchMessages,
   sendChatMessage,
   deleteMessage,
@@ -53,7 +51,7 @@ import {
   ConversationSummary,
 } from "../../api/messages";
 import { getUserProfile } from "../../api/user";
-
+import Loader from "../../components/ui/Loader";
 // depth-2 file (src/screens/chat/) -> 3 hops to reach Mobile/assets
 const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
 
@@ -143,6 +141,9 @@ export default function ChatDetailScreen() {
   const [showActionMenu, setShowActionMenu] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  // 2h "delete for everyone" window, computed at PRESS time in handleLongPress (event handler) and
+  // read here as pure state — keeps the non-idempotent Date.now() out of render (react-hooks/purity).
+  const [deleteForEveryoneAllowed, setDeleteForEveryoneAllowed] = useState(false);
 
   const getPartnerName = (): string => {
     const name = displayPartner?.name;
@@ -153,7 +154,7 @@ export default function ChatDetailScreen() {
 
   // ✅ SECURITY: was startsWith("http") (accepted cleartext + ANY host, incl. the
   //    casino-PWA unsplash vector). Now https + host allowlist, else bundled avatar.
-  const safePhotoSource = (photos?: Array<{ url?: string }>) => {
+  const safePhotoSource = (photos?: { url?: string }[]) => {
     const url = photos?.[0]?.url;
     return isSafeMediaUrl(url) ? { uri: url as string } : DEFAULT_AVATAR;
   };
@@ -303,15 +304,24 @@ export default function ChatDetailScreen() {
     }
   };
 
-  const handleLongPress = useCallback((message: ChatMessage, event: any) => {
-    setSelectedMessage(message);
-    const { pageX, pageY } = event.nativeEvent;
-    setMenuPosition({ x: pageX, y: pageY });
-    setShowActionMenu(true);
-  }, []);
-
-  const canDeleteForEveryone = (message: ChatMessage): boolean =>
-    new Date(message.createdAt).getTime() >= Date.now() - DELETE_WINDOW_MS;
+  const handleLongPress = useCallback(
+    (message: ChatMessage, event: any) => {
+      setSelectedMessage(message);
+      const { pageX, pageY } = event.nativeEvent;
+      setMenuPosition({ x: pageX, y: pageY });
+      // Decide the delete-for-everyone affordance HERE (event handler), not in render: Date.now() is
+      // non-idempotent (react-hooks/purity). A press-time snapshot is equivalent for a menu open for
+      // seconds; handleDeleteMessage re-checks the window at confirm time and the server enforces the
+      // real 2h rule, so this is UX-only and never loosens the backend guard.
+      setDeleteForEveryoneAllowed(
+        message.sender._id === currentUserId &&
+          new Date(message.createdAt).getTime() >=
+            Date.now() - DELETE_WINDOW_MS,
+      );
+      setShowActionMenu(true);
+    },
+    [currentUserId],
+  );
 
   // Group oldest -> newest
   const groupedMessages: MessageGroup[] = useMemo(() => {
@@ -353,10 +363,7 @@ export default function ChatDetailScreen() {
   if (loading && messages.length === 0) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={brand.from} />
-          <Text style={styles.loadingText}>Loading messages...</Text>
-        </View>
+        <Loader full text="Loading messages" icon="chatbubble-ellipses" />
       </View>
     );
   }
@@ -531,9 +538,7 @@ export default function ChatDetailScreen() {
                 </Text>
               </TouchableOpacity>
             )}
-            {selectedMessage &&
-              selectedMessage.sender._id === currentUserId &&
-              canDeleteForEveryone(selectedMessage) && (
+            {selectedMessage && deleteForEveryoneAllowed && (
                 <TouchableOpacity
                   style={styles.actionMenuItem}
                   onPress={() =>

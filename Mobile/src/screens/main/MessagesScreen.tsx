@@ -8,7 +8,6 @@ import {
   Image,
   TouchableOpacity,
   TextInput,
-  ActivityIndicator,
   RefreshControl,
   Alert,
 } from "react-native";
@@ -19,6 +18,7 @@ import { colors, brand, radius, cardShadow } from "../../theme";
 import { fetchConversations, ConversationSummary } from "../../api/messages";
 import { messagePreview } from "../../utils/preview";
 import { avatarDeliveryUrl } from "../../utils/media";
+import Loader from "../../components/ui/Loader";
 // ✅ Secure default avatar fallback
 const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
 
@@ -89,8 +89,11 @@ export default function MessagesScreen() {
   // allowlist + f_webp delivery). The old http://||https:// prefix check bypassed the gate and
   // would render any host the server returned; blocked/ungated urls fall back to the bundled
   // avatar, exactly like ProfileScreen/PostCard behave.
-  const getPhotoUrl = (photos?: Array<{ url?: string; isPrimary?: boolean }>) => {
-    const raw = photos?.find((p) => p?.isPrimary)?.url || photos?.[0]?.url || null;
+  const getPhotoUrl = (
+    photos?: { url?: string; isPrimary?: boolean }[],
+  ) => {
+    const raw =
+      photos?.find((p) => p?.isPrimary)?.url || photos?.[0]?.url || null;
     const gated = typeof raw === "string" ? avatarDeliveryUrl(raw) : null;
     return gated ? { uri: gated } : DEFAULT_AVATAR;
   };
@@ -161,37 +164,12 @@ export default function MessagesScreen() {
     });
   };
 
-  if (loading) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={brand.from} />
-          <Text style={styles.loadingText}>Loading conversations...</Text>
-        </View>
-      </View>
-    );
-  }
-
-  if (error && conversations.length === 0) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.center}>
-          <Ionicons
-            name="chatbubble-ellipses-outline"
-            size={64}
-            color={colors.danger}
-          />
-          <Text style={styles.errorTitle}>Failed to Load</Text>
-          <Text style={styles.errorSubtitle}>{error}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={handleRefresh}>
-            <Ionicons name="refresh" size={16} color={colors.white} />
-            <Text style={styles.retryBtnText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
+  // ── web-shell parity: header (title + new-chat) and the search bar are persistent chrome and stay
+  //    mounted through every state; ONLY the body swaps loader / error / empty / list. The old version
+  //    early-returned on loading AND on error, which unmounted this header+search on every focus-refetch
+  //    (Messages reloads on focus, so the chrome flashed each return from a chat — same defect class as
+  //    Discover). Branded Loader replaces the bare ActivityIndicator; caption drops the trailing "..."
+  //    because the component renders dots (R1).
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       {/* Header */}
@@ -223,103 +201,122 @@ export default function MessagesScreen() {
         ) : null}
       </View>
 
-      {filtered.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Ionicons
-            name="chatbubble-outline"
-            size={64}
-            color={colors.subtext}
-          />
-          <Text style={styles.emptyTitle}>
-            {search ? "No matches found" : "No conversations yet"}
-          </Text>
-          <Text style={styles.emptySubtitle}>
-            {search
-              ? `No conversations found for "${search}"`
-              : "Match with someone to start chatting!"}
-          </Text>
-          {!search && (
-            <TouchableOpacity
-              style={styles.discoverBtn}
-              onPress={() => navigation.navigate("Discover")}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.discoverBtnText}>Discover People</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      ) : (
-        <FlatList
-          data={filtered}
-          keyExtractor={(item) => item._id}
-          contentContainerStyle={styles.list}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              tintColor={brand.from}
-              colors={[brand.from]}
+      {/* Body: the only region that changes with load state (web results-region parity) */}
+      <View style={styles.body}>
+        {loading ? (
+          <Loader full text="Loading conversations" icon="chatbubbles" />
+        ) : error && conversations.length === 0 ? (
+          <View style={styles.center}>
+            <Ionicons
+              name="chatbubble-ellipses-outline"
+              size={64}
+              color={colors.danger}
             />
-          }
-          renderItem={({ item }) => {
-            const partner = item.user;
-            const isUnread = (item.unreadCount || 0) > 0;
-
-            return (
+            <Text style={styles.errorTitle}>Failed to Load</Text>
+            <Text style={styles.errorSubtitle}>{error}</Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={handleRefresh}>
+              <Ionicons name="refresh" size={16} color={colors.white} />
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : filtered.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Ionicons
+              name="chatbubble-outline"
+              size={64}
+              color={colors.subtext}
+            />
+            <Text style={styles.emptyTitle}>
+              {search ? "No matches found" : "No conversations yet"}
+            </Text>
+            <Text style={styles.emptySubtitle}>
+              {search
+                ? `No conversations found for "${search}"`
+                : "Match with someone to start chatting!"}
+            </Text>
+            {!search && (
               <TouchableOpacity
-                style={styles.chatRow}
-                onPress={() => handleConversationPress(item)}
-                activeOpacity={0.7}
+                style={styles.discoverBtn}
+                onPress={() => navigation.navigate("Discover")}
+                activeOpacity={0.8}
               >
-                <View style={styles.avatarWrap}>
-                  <Image
-                    source={getPhotoUrl(partner.photos)}
-                    style={styles.avatar}
-                  />
-                  {partner.isOnline && <View style={styles.onlineBadge} />}
-                </View>
-
-                <View style={styles.chatDetails}>
-                  <View style={styles.chatHeader}>
-                    <Text
-                      style={[
-                        styles.partnerName,
-                        isUnread && styles.unreadName,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {partner.name || "Unknown User"}
-                    </Text>
-                    <Text style={styles.chatTime}>
-                      {formatTime(item.lastMessageAt || item.createdAt)}
-                    </Text>
-                  </View>
-
-                  <View style={styles.chatFooter}>
-                    <Text
-                      style={[
-                        styles.lastMsgText,
-                        isUnread ? styles.unreadText : null,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {messagePreview(item.lastMessage)}
-                    </Text>
-
-                    {isUnread && (
-                      <View style={styles.unreadBubble}>
-                        <Text style={styles.unreadBubbleText}>
-                          {item.unreadCount}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
+                <Text style={styles.discoverBtnText}>Discover People</Text>
               </TouchableOpacity>
-            );
-          }}
-        />
-      )}
+            )}
+          </View>
+        ) : (
+          <FlatList
+            data={filtered}
+            keyExtractor={(item) => item._id}
+            contentContainerStyle={styles.list}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={handleRefresh}
+                tintColor={brand.from}
+                colors={[brand.from]}
+              />
+            }
+            renderItem={({ item }) => {
+              const partner = item.user;
+              const isUnread = (item.unreadCount || 0) > 0;
+
+              return (
+                <TouchableOpacity
+                  style={styles.chatRow}
+                  onPress={() => handleConversationPress(item)}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.avatarWrap}>
+                    <Image
+                      source={getPhotoUrl(partner.photos)}
+                      style={styles.avatar}
+                    />
+                    {partner.isOnline && <View style={styles.onlineBadge} />}
+                  </View>
+
+                  <View style={styles.chatDetails}>
+                    <View style={styles.chatHeader}>
+                      <Text
+                        style={[
+                          styles.partnerName,
+                          isUnread && styles.unreadName,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {partner.name || "Unknown User"}
+                      </Text>
+                      <Text style={styles.chatTime}>
+                        {formatTime(item.lastMessageAt || item.createdAt)}
+                      </Text>
+                    </View>
+
+                    <View style={styles.chatFooter}>
+                      <Text
+                        style={[
+                          styles.lastMsgText,
+                          isUnread ? styles.unreadText : null,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {messagePreview(item.lastMessage)}
+                      </Text>
+
+                      {isUnread && (
+                        <View style={styles.unreadBubble}>
+                          <Text style={styles.unreadBubbleText}>
+                            {item.unreadCount}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
+          />
+        )}
+      </View>
     </View>
   );
 }
@@ -329,6 +326,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.pageBg,
   },
+  body: { flex: 1 },
   center: {
     flex: 1,
     alignItems: "center",

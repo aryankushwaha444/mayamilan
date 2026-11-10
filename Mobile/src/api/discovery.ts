@@ -12,7 +12,7 @@ export interface CandidateUser {
   occupation?: string;
   education?: string;
   relationshipGoal?: string;
-  photos: Array<{ url: string; isPrimary?: boolean; publicId?: string }>;
+  photos: { url: string; isPrimary?: boolean; publicId?: string }[];
   interests?: string[];
   location?: {
     city?: string;

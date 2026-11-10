@@ -132,7 +132,9 @@ export default function ChatInputBar({
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderRef = useRef(recorder);
-  recorderRef.current = recorder;
+  useEffect(() => {
+    recorderRef.current = recorder;
+  });
 
   useEffect(
     () => () => {

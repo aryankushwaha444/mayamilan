@@ -861,12 +861,10 @@ export const mobileGoogleLogin = async (req, res, next) => {
       await logAudit(req, "login_failed", {
         reason: "google_payload_incomplete",
       });
-      return res
-        .status(401)
-        .json({
-          success: false,
-          message: "Invalid Google token or login failed",
-        });
+      return res.status(401).json({
+        success: false,
+        message: "Invalid Google token or login failed",
+      });
     }
 
     // 2. Find or create user in MongoDB.
@@ -1067,7 +1065,10 @@ export const mobileGoogleLogin = async (req, res, next) => {
     //    /oauth/2fa (completeOAuth2FA) to finish. generateTempToken/verifyTempToken are already
     //    imported and type-bound to "oauth-2fa-pending".
     if (user.twoFactorEnabled) {
-      const tempToken = generateTempToken(user._id.toString(), "oauth-2fa-pending");
+      const tempToken = generateTempToken(
+        user._id.toString(),
+        "oauth-2fa-pending",
+      );
       res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
       await logAudit(req, "mobile_login_2fa_required", {
         email: user.email,
@@ -1091,7 +1092,10 @@ export const mobileGoogleLogin = async (req, res, next) => {
     //    /oauth/2fa (completeOAuth2FA) to finish. generateTempToken/verifyTempToken are already
     //    imported and type-bound to "oauth-2fa-pending".
     if (user.twoFactorEnabled) {
-      const tempToken = generateTempToken(user._id.toString(), "oauth-2fa-pending");
+      const tempToken = generateTempToken(
+        user._id.toString(),
+        "oauth-2fa-pending",
+      );
       res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
       await logAudit(req, "mobile_login_2fa_required", {
         email: user.email,
@@ -1115,7 +1119,10 @@ export const mobileGoogleLogin = async (req, res, next) => {
     //    /oauth/2fa (completeOAuth2FA) to finish. generateTempToken/verifyTempToken are already
     //    imported and type-bound to "oauth-2fa-pending".
     if (user.twoFactorEnabled) {
-      const tempToken = generateTempToken(user._id.toString(), "oauth-2fa-pending");
+      const tempToken = generateTempToken(
+        user._id.toString(),
+        "oauth-2fa-pending",
+      );
       res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
       await logAudit(req, "mobile_login_2fa_required", {
         email: user.email,
@@ -1132,7 +1139,10 @@ export const mobileGoogleLogin = async (req, res, next) => {
     }
 
     if (user.twoFactorEnabled) {
-      const tempToken = generateTempToken(user._id.toString(), "oauth-2fa-pending");
+      const tempToken = generateTempToken(
+        user._id.toString(),
+        "oauth-2fa-pending",
+      );
       res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
       await logAudit(req, "mobile_login_2fa_required", {
         email: user.email,
@@ -1175,12 +1185,10 @@ export const mobileGoogleLogin = async (req, res, next) => {
       reason: "google_token_invalid",
       error: error.message,
     });
-    res
-      .status(401)
-      .json({
-        success: false,
-        message: "Invalid Google token or login failed",
-      });
+    res.status(401).json({
+      success: false,
+      message: "Invalid Google token or login failed",
+    });
   }
 };
 

@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
-import { Platform, View, StyleSheet } from "react-native";
+import { Platform } from "react-native";
 import { colors, brand } from "../theme";
 
 import DiscoverScreen from "../screens/main/DiscoverScreen";

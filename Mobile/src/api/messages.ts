@@ -6,7 +6,7 @@ import { isObjectId } from "../utils/media";
 export interface MessageUser {
   _id: string;
   name: string;
-  photos?: Array<{ url: string; isPrimary?: boolean }>;
+  photos?: { url: string; isPrimary?: boolean }[];
   isOnline?: boolean;
   lastSeen?: string;
 }
@@ -17,7 +17,7 @@ export interface ChatMessage {
   sender: {
     _id: string;
     name: string;
-    photos?: Array<{ url: string; isPrimary?: boolean }>;
+    photos?: { url: string; isPrimary?: boolean }[];
   };
   receiver?: {
     _id: string;

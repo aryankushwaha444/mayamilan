@@ -651,13 +651,34 @@ export const getUserProfile = async (req, res, next) => {
         .json({ success: false, message: "User not found or inactive" });
     }
 
-    const [me, sentLike, match] = await Promise.all([
+    const [me, sentLike, match, conversation] = await Promise.all([
       User.findById(currentUserId).select("blockedUsers").lean(),
       Like.findOne({ from: currentUserId, to: userId }).lean(),
       Match.findOne({
         users: { $all: [currentUserId, userId] },
         isActive: { $ne: false },
       }).lean(),
+      // Resolve the pair's thread the SAME way its creator (findOrCreate,
+      // message.controller.js:309-335) does — participantsKey fast-path, then an
+      // order-independent $all-strings fallback. Copying the creator (not toggleBlock,
+      // whose findOneAndUpdate result is unchecked and could silently miss) makes this
+      // robust under both ObjectId[] and string[] participant schemas and under either
+      // initiation order. userId is pre-validated ObjectId at the top of this function.
+      (async () => {
+        const meStr = currentUserId.toString();
+        const key = [meStr, userId].join("_");
+        let conv = await Conversation.findOne({ participantsKey: key })
+          .select("_id")
+          .lean();
+        if (!conv) {
+          conv = await Conversation.findOne({
+            participants: { $all: [meStr, userId], $size: 2 },
+          })
+            .select("_id")
+            .lean();
+        }
+        return conv;
+      })(),
     ]);
 
     const iBlocked = (me?.blockedUsers || []).some(
@@ -684,6 +705,18 @@ export const getUserProfile = async (req, res, next) => {
         ...publicUser,
         isLiked: Boolean(sentLike),
         isMatched: Boolean(match),
+        // Surfaced ONLY for an active match (the client's Message button requires isMatched, and
+        // the block guard above 403s blocked pairs, so this can never leak a hidden/deactivated
+        // thread). Primary: the Match doc's own conversationId (the /api/matches path proves this
+        // field is readable on match records); fallback: the creator-form pair lookup (S-1b).
+        // null when neither resolves -> client degrades to the participants-only envelope (no crash).
+        conversationId: match
+          ? isValidObjectId(match.conversationId)
+            ? String(match.conversationId)
+            : conversation?._id
+            ? String(conversation._id)
+            : null
+          : null,
       },
     });
   } catch (error) {

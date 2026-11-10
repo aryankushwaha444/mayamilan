@@ -132,10 +132,9 @@ export default function PostCard({
     setAnchor(null);
   }, []);
 
+  const postImages = (post as any).images;
   const safeImages = useMemo<LayoutImage[]>(() => {
-    const list = Array.isArray((post as any).images)
-      ? (post as any).images
-      : [];
+    const list = Array.isArray(postImages) ? postImages : [];
     const out: LayoutImage[] = [];
 
     for (const item of list) {
@@ -167,7 +166,7 @@ export default function PostCard({
       out.push({ uri, w: ratio, h: 1 });
     }
     return out;
-  }, [(post as any).images]);
+  }, [postImages]);
 
   const visibleImages = useMemo(
     () => safeImages.filter((img) => !failed[img.uri]),

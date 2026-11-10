@@ -41,7 +41,6 @@ import {
   FlatList,
   StyleSheet,
   RefreshControl,
-  ActivityIndicator,
   Share,
   Platform,
 } from "react-native";
@@ -62,6 +61,7 @@ import {
   editFeedPost,
   deleteFeedPost,
 } from "../../api/posts";
+import Loader from "../../components/ui/Loader";
 
 // ── the three UNSEEN UI targets, each a single isolated knob (align on FeedScreen paste) ──
 const POST_DETAIL_ROUTE = "PostDetail"; // pasted screen; reads params.postId / params._id
@@ -298,8 +298,7 @@ export default function SavedPostsScreen() {
   if (loading) {
     return (
       <View style={st.center}>
-        <ActivityIndicator size="large" color={colors.iconTint} />
-        <Text style={st.muted}>Loading your saved posts…</Text>
+        <Loader full text="Loading your saved posts" icon="bookmark" />
       </View>
     );
   }

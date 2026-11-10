@@ -37,7 +37,7 @@ export interface FeedAuthor {
   _id?: string;
   name?: string;
   occupation?: string;
-  photos?: Array<{ url?: string | null; isPrimary?: boolean }>;
+  photos?: { url?: string | null; isPrimary?: boolean }[];
 }
 export interface CommentNode {
   _id: string;
@@ -55,7 +55,7 @@ export interface NormalizedPost {
   _id: string;
   author: FeedAuthor;
   content: string;
-  images: Array<string | { url?: string }>;
+  images: (string | { url?: string })[];
   likesCount: number;
   commentsCount: number;
   sharesCount: number;

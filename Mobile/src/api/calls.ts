@@ -15,10 +15,10 @@ import { api } from "./client";
 export interface CallHistoryPeer {
   _id: string;
   name?: string | null;
-  photos?: Array<{
+  photos?: {
     url: string;
     isPrimary?: boolean;
-  }> | null;
+  }[] | null;
 }
 
 export interface CallHistoryItem {

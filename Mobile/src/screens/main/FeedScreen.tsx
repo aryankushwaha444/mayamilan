@@ -70,7 +70,7 @@ import {
   deleteFeedPost,
 } from "../../api/posts";
 import { isObjectId } from "../../utils/media";
-
+import Loader from "../../components/ui/Loader";
 // ── ingest caps (server Post.js allows <=5 images; we mirror + bound the rest) ──
 const MAX_IMAGES = 5;
 const MAX_COMMENTS_INGEST = 200;
@@ -879,7 +879,7 @@ export default function FeedScreen() {
 
       {isInitial ? (
         <View style={st.center}>
-          <ActivityIndicator size="large" color={brand.to} />
+          <Loader full text="Loading your feed" icon="newspaper" />
         </View>
       ) : error && posts.length === 0 ? (
         <View style={st.center}>

@@ -7,7 +7,6 @@ import {
   Image,
   TouchableOpacity,
   ScrollView,
-  ActivityIndicator,
   Alert,
   RefreshControl,
 } from "react-native";
@@ -26,7 +25,7 @@ import {
   ReceivedLikeRecord,
 } from "../../api/matches";
 import { CandidateUser } from "../../api/discovery";
-
+import Loader from "../../components/ui/Loader";
 const DEFAULT_AVATAR = require("../../../assets/default-avatar.png");
 
 const PRIMARY = "#E11D74";
@@ -152,7 +151,7 @@ export default function MatchesScreen() {
   };
 
   const getPhotoUrl = (
-    photos?: Array<{ url?: string | null }> | null
+    photos?: { url?: string | null }[] | null
   ): { uri: string } | number => {
     const url = photos?.[0]?.url;
 
@@ -200,8 +199,7 @@ export default function MatchesScreen() {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color={PRIMARY} />
-          <Text style={styles.loadingText}>Loading connections...</Text>
+          <Loader full text="Loading connections" icon="heart" />
         </View>
       </View>
     );

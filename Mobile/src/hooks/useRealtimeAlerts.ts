@@ -33,7 +33,7 @@ import {
 } from "../api/notifications";
 import type { AppNotification, NotificationType } from "../types/notification";
 
-const VALID_TYPES: ReadonlySet<string> = new Set<NotificationType>([
+const VALID_TYPES: ReadonlySet<string> = new Set<string>([
   "like",
   "match",
   "message",

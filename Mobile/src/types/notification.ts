@@ -28,7 +28,7 @@ export interface ServerNotification {
   sender: {
     _id: string;
     name: string;
-    photos: Array<{ url: string; isPrimary?: boolean }>;
+    photos: { url: string; isPrimary?: boolean }[];
   } | null; // null for system/marketing/premium
   metadata: {
     entityId?: string;

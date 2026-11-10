@@ -35,6 +35,7 @@ import { useAlert } from "../../context/AlertContext";
 import { isObjectId, avatarDeliveryUrl } from "../../utils/media";
 import RemoteImage from "../../components/common/RemoteImage";
 import { ConfirmDialog } from "../../components/ui";
+import Loader from "../../components/ui/Loader";
 import {
   listNotifications,
   markRead,
@@ -199,9 +200,8 @@ export default function NotificationsScreen() {
 
   if (loading) {
     return (
-      <View style={[st.center, { paddingTop: insets.top }]}>
-        <ActivityIndicator size="large" color={brand.to} />
-        <Text style={st.muted}>Loading your notifications…</Text>
+      <View style={[st.container, { paddingTop: insets.top }]}>
+        <Loader full text="Loading your notifications" icon="notifications" />
       </View>
     );
   }

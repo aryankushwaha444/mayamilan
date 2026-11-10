@@ -19,7 +19,7 @@ import { useNavigation } from "@react-navigation/native";
 import { colors, brand, radius, cardShadow } from "../../theme";
 import { useAuth } from "../../context/AuthContext";
 import { getMyProfile, updateMyBiodata } from "../../api/user";
-
+import Loader from "../../components/ui/Loader";
 // Single source of truth for the enum values the form can hold.
 // These MUST match the API unions (BiodataPayload / AuthUser) exactly.
 type Gender = "male" | "female" | "non-binary" | "other" | "prefer-not-to-say";
@@ -183,7 +183,7 @@ export default function EditProfileScreen() {
 
       {loading ? (
         <View style={styles.centerLoading}>
-          <ActivityIndicator size="large" color={brand.to} />
+          <Loader full text="Loading your profile" icon="person" />
         </View>
       ) : (
         <ScrollView

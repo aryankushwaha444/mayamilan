@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ActivityIndicator,
   TextInput,
   Alert,
   Image,
@@ -24,6 +23,7 @@ import {
 import { ProfileCard, MatchCard } from "../../components/discovery";
 import { useSocket } from "../../context/SocketContext";
 import { fetchUnreadMessageCount } from "../../api/messages";
+import Loader from "../../components/ui/Loader";
 // depth-2 (src/screens/main/) => 3 hops to Mobile/assets (same convention as ProfileScreen's avatar)
 const APP_ICON = require("../../../assets/icon.png");
 
@@ -325,81 +325,11 @@ export default function DiscoverScreen() {
   };
   const likeConfig = getLikeButtonConfig();
 
-  if (loading) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={colors.iconTint} />
-          <Text style={styles.loadingText}>
-            Loading matrimonial candidates...
-          </Text>
-        </View>
-      </View>
-    );
-  }
-
-  if (error) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.centerContainer}>
-          <Ionicons
-            name="cloud-offline-outline"
-            size={48}
-            color={colors.subtext}
-          />
-          <Text style={styles.noMoreTitle}>Couldn’t load profiles</Text>
-          <Text style={styles.noMoreSub}>{error}</Text>
-          <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={() => fetchProfiles()}
-          >
-            <Ionicons name="refresh" size={16} color={colors.white} />
-            <Text style={styles.refreshBtnText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
-  if (!current || candidates.length === 0) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.centerContainer}>
-          <Ionicons name="sparkles-outline" size={48} color={colors.subtext} />
-          <Text style={styles.noMoreTitle}>No More Profiles</Text>
-          <Text style={styles.noMoreSub}>
-            {activeFilterCount > 0
-              ? "No candidates match your current filters."
-              : "You've explored all matrimonial candidates."}
-          </Text>
-          {activeFilterCount > 0 && (
-            <TouchableOpacity style={styles.refreshBtn} onPress={handleClear}>
-              <Ionicons
-                name="close-circle-outline"
-                size={16}
-                color={colors.white}
-              />
-              <Text style={styles.refreshBtnText}>Clear all filters</Text>
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            style={[
-              styles.refreshBtn,
-              activeFilterCount > 0 && { marginTop: 8 },
-            ]}
-            onPress={() => {
-              setCurrentIndex(0);
-              fetchProfiles();
-            }}
-          >
-            <Ionicons name="refresh" size={16} color={colors.white} />
-            <Text style={styles.refreshBtnText}>Reset & Refresh</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
+  // ── web-shell parity: the header (icon/title/live chat badge/filter toggle) and the filter drawer
+  //    are the persistent chrome and stay mounted through every state. ONLY the body region swaps
+  //    between loader / error / empty / card — exactly like web keeps its navbar + composer and
+  //    replaces just the results grid. (The previous version early-returned on loading/error/empty,
+  //    which unmounted this header on every focus/apply refetch and hid the server-derived badge.)
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.header}>
@@ -549,19 +479,85 @@ export default function DiscoverScreen() {
         </View>
       )}
 
-      <ProfileCard
-        user={current}
-        photoIndex={photoIndex}
-        onPhotoPrev={prevPhoto}
-        onPhotoNext={nextPhoto}
-        onViewProfile={onViewProfile}
-        onPass={onPass}
-        onLike={onLike}
-        likeIcon={likeConfig.icon}
-        likeColor={likeConfig.color}
-        likeSize={likeConfig.size}
-        isProcessingLike={isProcessingLike}
-      />
+      {/* ── BODY: the only region that changes with load state (web results-grid parity) ── */}
+      <View style={styles.body}>
+        {loading ? (
+          <Loader
+            full
+            text="Discovering people near you"
+            subtitle="Matching interests, location & goals"
+            icon="compass"
+          />
+        ) : error ? (
+          <View style={styles.centerContainer}>
+            <Ionicons
+              name="cloud-offline-outline"
+              size={48}
+              color={colors.subtext}
+            />
+            <Text style={styles.noMoreTitle}>Couldn’t load profiles</Text>
+            <Text style={styles.noMoreSub}>{error}</Text>
+            <TouchableOpacity
+              style={styles.refreshBtn}
+              onPress={() => fetchProfiles()}
+            >
+              <Ionicons name="refresh" size={16} color={colors.white} />
+              <Text style={styles.refreshBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : !current || candidates.length === 0 ? (
+          <View style={styles.centerContainer}>
+            <Ionicons
+              name="sparkles-outline"
+              size={48}
+              color={colors.subtext}
+            />
+            <Text style={styles.noMoreTitle}>No More Profiles</Text>
+            <Text style={styles.noMoreSub}>
+              {activeFilterCount > 0
+                ? "No candidates match your current filters."
+                : "You've explored all matrimonial candidates."}
+            </Text>
+            {activeFilterCount > 0 && (
+              <TouchableOpacity style={styles.refreshBtn} onPress={handleClear}>
+                <Ionicons
+                  name="close-circle-outline"
+                  size={16}
+                  color={colors.white}
+                />
+                <Text style={styles.refreshBtnText}>Clear all filters</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[
+                styles.refreshBtn,
+                activeFilterCount > 0 && { marginTop: 8 },
+              ]}
+              onPress={() => {
+                setCurrentIndex(0);
+                fetchProfiles();
+              }}
+            >
+              <Ionicons name="refresh" size={16} color={colors.white} />
+              <Text style={styles.refreshBtnText}>Reset & Refresh</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <ProfileCard
+            user={current}
+            photoIndex={photoIndex}
+            onPhotoPrev={prevPhoto}
+            onPhotoNext={nextPhoto}
+            onViewProfile={onViewProfile}
+            onPass={onPass}
+            onLike={onLike}
+            likeIcon={likeConfig.icon}
+            likeColor={likeConfig.color}
+            likeSize={likeConfig.size}
+            isProcessingLike={isProcessingLike}
+          />
+        )}
+      </View>
 
       <MatchCard
         user={matchAlert}
@@ -577,6 +573,8 @@ export default function DiscoverScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.pageBg },
+  // persistent body region (header + drawer live above it and never unmount on state change)
+  body: { flex: 1 },
   header: {
     flexDirection: "row",
     alignItems: "center",
