@@ -29,14 +29,6 @@ const SERVER_CONFIG = {
 
 const startServer = async () => {
   try {
-    // ═══════════════════════════════════════════
-    // 1. Connect to Database
-    // ═══════════════════════════════════════════
-    await connectDB();
-
-    // ═══════════════════════════════════════════
-    // 2. Initialize HTTP & WebSocket Servers
-    // ═══════════════════════════════════════════
     const server = http.createServer(app);
 
     // Apply server-level security configurations
@@ -124,7 +116,7 @@ const startServer = async () => {
     scheduleCleanup();
 
     // ═══════════════════════════════════════════
-    // START LISTENING
+    // START LISTENING  (port opens BEFORE any DB work — the Render fix)
     // ═══════════════════════════════════════════
     server.listen(PORT, HOST, () => {
       console.log(`🚀 Server running on http://${HOST}:${PORT}`);
@@ -134,6 +126,30 @@ const startServer = async () => {
           process.env.RATE_LIMIT_ENABLED ? "ENABLED" : "DISABLED"
         }`
       );
+      
+      connectDB()
+        .then(() => {
+          console.log("✅ MongoDB connected; transaction probe complete");
+        })
+        .catch((err) => {
+          console.error(
+            "❌ MongoDB connect failed — serving DEGRADED (HTTP port stays open).",
+            "Cause:",
+            err?.name || "DatabaseError",
+            "|",
+            err?.message || ""
+          );
+          console.error(
+            "🔧 Fix the FUNCTIONALITY separately: set MONGO_URI (+ DB_NAME, and a " +
+              "STRICT_TRANSACTIONS value matching your Mongo world) in the Render " +
+              "Dashboard, and if Atlas is the host, add Render's egress IPs to Atlas " +
+              "Network Access (or use a Render Private Network). DB‑backed routes will " +
+              "error until this is done; the deploy itself is now live."
+          );
+          // Deliberately NOT process.exit(1) — see comment. Prefer loud‑failure instead?
+          // Swap this .catch body for `process.exit(1);`, but expect Instance Failed /
+          // restarts (the port was opened, then the process dies → Render cycles it).
+        });
     });
 
     // ═══════════════════════════════════════════

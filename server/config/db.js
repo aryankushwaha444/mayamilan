@@ -11,13 +11,14 @@ const STRICT_TRANSACTIONS = process.env.STRICT_TRANSACTIONS === "true";
 
 const IS_PRODUCTION = NODE_ENV === "production";
 
-if (!MONGO_URI || !MONGO_URI.trim()) {
-  throw new Error("MONGO_URI environment variable is required");
-}
-
-if (!DB_NAME.trim()) {
-  throw new Error("DB_NAME must not be empty");
-}
+const validateMongoConfig = () => {
+  if (!MONGO_URI || !MONGO_URI.trim()) {
+    throw new Error("MONGO_URI environment variable is required");
+  }
+  if (!DB_NAME.trim()) {
+    throw new Error("DB_NAME must not be empty");
+  }
+};
 
 // ==================================================
 // CONNECTION CONFIGURATION
@@ -163,6 +164,8 @@ const probeTransactions = async () => {
 // ==================================================
 
 const connectWithRetry = async () => {
+  validateMongoConfig();
+
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
     try {
       await mongoose.connect(MONGO_URI, {
