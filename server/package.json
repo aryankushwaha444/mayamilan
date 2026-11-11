@@ -18,7 +18,8 @@
     "prepare": "node --input-type=module -e \"if (process.env.NODE_ENV !== 'production') { const { execFileSync } = await import('node:child_process'); execFileSync('npx', ['--no-install', 'husky'], { stdio: 'inherit' }); }\""
   },
   "overrides": {
-    "proxy-addr": "^2.0.8"
+    "proxy-addr": "^2.0.8",
+    "minimatch": "^11.0.1"
   },
   "keywords": [],
   "author": "",
@@ -70,7 +71,7 @@
     "baseline-browser-mapping": "^2.11.27",
     "husky": "^9.1.7",
     "lint-staged": "^16.4.0",
-    "nodemon": "^1.14.10",
+    "nodemon": "^3.1.14",
     "snyk": "^1.1114.0"
   },
   "lint-staged": {
