@@ -225,13 +225,18 @@ const canJoinRoom = async (userId, room) => {
 };
 
 const initializeSocket = (server) => {
-  const allowedOrigins = process.env.CLIENT_URL
-    ? process.env.CLIENT_URL.split(",")
+  const baseOrigins = process.env.CLIENT_URL
+    ? process.env.CLIENT_URL.split(",").map((s) => s.trim()).filter(Boolean)
     : ["http://localhost:5173", "http://localhost:3000"];
 
   io = new Server(server, {
     cors: {
-      origin: allowedOrigins,
+      origin: (origin, cb) => {
+        if (!origin) return cb(null, true); // native / non-browser handshake (no Origin header)
+        if (baseOrigins.includes(origin)) return cb(null, true);
+        if (/^https?:\/\/([a-z0-9-]+\.)?onrender\.com$/i.test(origin)) return cb(null, true);
+        return cb(null, false);
+      },
       credentials: true,
       methods: ["GET", "POST"],
     },

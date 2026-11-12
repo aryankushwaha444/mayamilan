@@ -101,6 +101,7 @@ export function useCall() {
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeaker, setIsSpeaker] = useState(true);
   const [videoOff, setVideoOff] = useState(false);
+  const [cameraUnavailable, setCameraUnavailable] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,6 +114,11 @@ export function useCall() {
   const mediaTypeRef = useRef<CallMediaType>("audio");
   const isCallerRef = useRef(false);
   const isSpeakerRef = useRef(true);
+  const facingModeRef = useRef<"user" | "environment">("user");
+  const peerMetaRef = useRef<{ name: string | null; photo: string | null }>({
+    name: null,
+    photo: null,
+  });
 
   const pcRef = useRef<any>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -126,7 +132,7 @@ export function useCall() {
 
   const mountedRef = useRef(true);
   const endCallRef = useRef<(reason?: string) => Promise<void> | void>(
-    () => {}
+    () => {},
   );
 
   useEffect(() => {
@@ -233,6 +239,14 @@ export function useCall() {
 
       const icm = getInCallManager();
 
+      if (!icm) {
+        console.warn(
+          "⚠️ useCall/configureAudio: react-native-incall-manager is UNAVAILABLE in this build — " +
+            "iOS audio session will not be activated, so calls can have video but NO sound. " +
+            "Rebuild the dev client: `npx expo run:ios --device`.",
+        );
+      }
+
       try {
         icm?.start?.({ media: mt === "video" ? "video" : "audio" });
       } catch {}
@@ -245,7 +259,7 @@ export function useCall() {
         icm?.setSpeakerphoneOn?.(speaker);
       } catch {}
     },
-    []
+    [],
   );
 
   const ensurePermissions = useCallback(async (mt: CallMediaType) => {
@@ -271,9 +285,18 @@ export function useCall() {
 
       if (mt === "video") {
         try {
+          // Cap fps + use a moderate frame: a high-rate rear-sensor readout is a common trigger for the
+          // back camera's autofocus/OIS actuator to resonate (the buzzing you feel). Lower fps + smaller
+          // frame calms it; the in-place _switchCamera path (preferred) also avoids the sensor re-init
+          // that the replaceTrack fallback causes.
           stream = await mediaDevices.getUserMedia({
             audio: true,
-            video: { facingMode: "user" },
+            video: {
+              facingMode: facingModeRef.current,
+              frameRate: { ideal: 24, max: 30 },
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+            },
           } as any);
 
           if (!stream.getVideoTracks().length) {
@@ -286,6 +309,7 @@ export function useCall() {
             mediaTypeRef.current = "audio";
             if (mountedRef.current) setMediaType("audio");
             if (mountedRef.current) setVideoOff(true);
+            if (mountedRef.current) setCameraUnavailable(true);
           }
         } catch {
           stream = await mediaDevices.getUserMedia({
@@ -296,6 +320,7 @@ export function useCall() {
           mediaTypeRef.current = "audio";
           if (mountedRef.current) setMediaType("audio");
           if (mountedRef.current) setVideoOff(true);
+          if (mountedRef.current) setCameraUnavailable(true);
         }
       } else {
         stream = await mediaDevices.getUserMedia({
@@ -311,7 +336,7 @@ export function useCall() {
 
       return stream;
     },
-    [configureAudio, ensurePermissions, stopStream]
+    [configureAudio, ensurePermissions, stopStream],
   );
 
   const emit = useCallback((event: string, payload?: any) => {
@@ -324,7 +349,7 @@ export function useCall() {
     (payload: any) => {
       emit("call:signal", payload);
     },
-    [emit]
+    [emit],
   );
 
   const teardown = useCallback(async () => {
@@ -370,6 +395,7 @@ export function useCall() {
       setSeconds(0);
       setIsMuted(false);
       setVideoOff(false);
+      setCameraUnavailable(false);
     }
 
     await resetAudio();
@@ -399,7 +425,7 @@ export function useCall() {
         } catch {}
       }
     },
-    [setPhaseSafe, setStatusSafe]
+    [setPhaseSafe, setStatusSafe],
   );
 
   const endCall = useCallback(
@@ -420,17 +446,17 @@ export function useCall() {
         safeReason === "timeout"
           ? "no-answer"
           : safeReason === "declined"
-          ? "declined"
-          : safeReason === "error"
-          ? "failed"
-          : phaseRef.current === "outgoing" && !cid
-          ? "canceled"
-          : "ended";
+            ? "declined"
+            : safeReason === "error"
+              ? "failed"
+              : phaseRef.current === "outgoing" && !cid
+                ? "canceled"
+                : "ended";
 
       finalize(st);
       await teardown();
     },
-    [emit, finalize, teardown]
+    [emit, finalize, teardown],
   );
 
   useEffect(() => {
@@ -482,14 +508,14 @@ export function useCall() {
           (t: any) =>
             t?.receiver?.track?.kind === track.kind &&
             t?.direction !== "inactive" &&
-            !t?.sender?.track
+            !t?.sender?.track,
         );
 
         if (!tr) {
           tr = transceivers.find(
             (t: any) =>
               t?.receiver?.track?.kind === track.kind &&
-              t?.direction !== "inactive"
+              t?.direction !== "inactive",
           );
         }
 
@@ -511,7 +537,7 @@ export function useCall() {
         }
       }
     },
-    []
+    [],
   );
 
   const flushPendingCandidates = useCallback(async (pc: any) => {
@@ -570,7 +596,7 @@ export function useCall() {
 
       return pc;
     },
-    [emit, emitSignal, setPhaseSafe, setStatusSafe, startSecondsTimer]
+    [emit, emitSignal, setPhaseSafe, setStatusSafe, startSecondsTimer],
   );
 
   const establishCallerMedia = useCallback(
@@ -594,11 +620,16 @@ export function useCall() {
         });
       }
     },
-    [acquireLocal, attachLocalCanonical, emitSignal]
+    [acquireLocal, attachLocalCanonical, emitSignal],
   );
 
   const startCall = useCallback(
-    async (to: string, mt: CallMediaType, conversationId?: string) => {
+    async (
+      to: string,
+      mt: CallMediaType,
+      conversationId?: string,
+      peerMeta?: { name?: string | null; photo?: string | null },
+    ) => {
       if (phaseRef.current !== "idle") return;
 
       const safeTo = isObjectId(to) ? to : null;
@@ -612,7 +643,13 @@ export function useCall() {
 
       setError(null);
       setMediaType(safeMt);
-      setPeer({ _id: safeTo, name: null, photo: null });
+      // Seed the caller UI with the peer identity the launch site already has. Backward compatible:
+      // callers that omit peerMeta behave exactly as before (null -> "Unknown" until they pass it).
+      peerMetaRef.current = {
+        name: peerMeta?.name ?? null,
+        photo: peerMeta?.photo ?? null,
+      };
+      setPeer({ _id: safeTo, ...peerMetaRef.current });
       setPhaseSafe("outgoing");
       setStatusSafe("outgoing");
 
@@ -640,7 +677,7 @@ export function useCall() {
         void teardown();
       }, OUTGOING_NO_ANSWER_MS);
     },
-    [clearNoAnswerTimer, emit, finalize, setPhaseSafe, setStatusSafe, teardown]
+    [clearNoAnswerTimer, emit, finalize, setPhaseSafe, setStatusSafe, teardown],
   );
 
   const acceptCall = useCallback(async () => {
@@ -707,6 +744,68 @@ export function useCall() {
     });
   }, []);
 
+  const toggleCamera = useCallback(async () => {
+    if (mediaTypeRef.current !== "video" || videoOff) return;
+    const stream = localStreamRef.current;
+    const videoTrack = stream?.getVideoTracks?.()[0];
+    if (!videoTrack) return;
+
+    const nextFacing =
+      facingModeRef.current === "user" ? "environment" : "user";
+    const pc = pcRef.current;
+    const videoSender =
+      typeof pc?.getSenders === "function"
+        ? pc.getSenders().find((s: any) => s?.track?.kind === "video")
+        : null;
+
+    if (typeof (videoSender as any)?._switchCamera === "function") {
+      try {
+        (videoSender as any)._switchCamera();
+        facingModeRef.current = nextFacing;
+        console.log("[camera] flipped via sender._switchCamera ->", nextFacing);
+        return;
+      } catch {}
+    }
+    if (typeof (videoTrack as any)._switchCamera === "function") {
+      try {
+        (videoTrack as any)._switchCamera();
+        facingModeRef.current = nextFacing;
+        console.log("[camera] flipped via track._switchCamera ->", nextFacing);
+        return;
+      } catch {}
+    }
+
+    try {
+      const fresh = await mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: nextFacing,
+          frameRate: { ideal: 24, max: 30 },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+      } as any);
+      const newTrack = fresh.getVideoTracks()[0];
+      if (!newTrack) return;
+      if (videoSender && typeof videoSender.replaceTrack === "function") {
+        await videoSender.replaceTrack(newTrack);
+      }
+      const audioTrack = stream.getAudioTracks?.()[0];
+      const preview = audioTrack
+        ? new MediaStream([audioTrack, newTrack])
+        : new MediaStream([newTrack]);
+      try {
+        videoTrack.stop();
+      } catch {}
+      localStreamRef.current = preview;
+      if (mountedRef.current) setLocalStream(preview); // new identity -> tile re-derives URL
+      facingModeRef.current = nextFacing;
+      console.log("[camera] flipped via replaceTrack fallback ->", nextFacing);
+    } catch (e) {
+      console.warn("[camera] flip failed", e);
+    }
+  }, [videoOff]);
+
   const toggleSpeaker = useCallback(() => {
     setIsSpeaker((s) => {
       const next = !s;
@@ -747,7 +846,9 @@ export function useCall() {
 
       setCallIdSync(cid);
       setMediaType(mt);
-      setPeer({ _id: to, name: null, photo: null });
+      // Preserve the seeded caller identity instead of clobbering it to null (this was the second
+      // half of the "Unknown" bug: even a seeded name got wiped when call:ready arrived).
+      setPeer({ _id: to, ...peerMetaRef.current });
 
       const pc = buildPc(ice);
       pcRef.current = pc;
@@ -856,8 +957,8 @@ export function useCall() {
         typeof rawFrom === "string"
           ? rawFrom
           : rawFrom && typeof rawFrom === "object"
-          ? rawFrom._id
-          : null;
+            ? rawFrom._id
+            : null;
 
       if (!fromId || !isObjectId(fromId)) return;
       if (peerIdRef.current && String(fromId) !== peerIdRef.current) return;
@@ -880,7 +981,7 @@ export function useCall() {
             new RTCSessionDescription({
               type: sdpObj.type,
               sdp: sdpObj.sdp,
-            } as any)
+            } as any),
           );
 
           remoteDescSetRef.current = true;
@@ -890,7 +991,7 @@ export function useCall() {
           if (pendingLocalStreamRef.current) {
             await attachToOfferedTransceivers(
               pc,
-              pendingLocalStreamRef.current
+              pendingLocalStreamRef.current,
             );
             pendingLocalStreamRef.current = null;
           }
@@ -1043,6 +1144,10 @@ export function useCall() {
     toggleMute,
     toggleVideo,
     toggleSpeaker,
+    toggleCamera,
+    cameraUnavailable,
+    supportsSpeaker: true,
+    supportsScreenShare: false,
   };
 }
 

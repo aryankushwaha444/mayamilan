@@ -5,20 +5,11 @@
 // Every rendered string is wrapped inside <Text>.
 
 import React from "react";
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  Image,
-} from "react-native";
+import { View, Text, TouchableOpacity, StyleSheet, Image } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { colors } from "../../theme";
-import {
-  callStatusLabel,
-  type CallUiStatus,
-} from "../../utils/callSecurity";
+import { callStatusLabel, type CallUiStatus } from "../../utils/callSecurity";
 
 interface Props {
   status: CallUiStatus | string;
@@ -59,7 +50,7 @@ export default function InCallOverlay({
 }: Props) {
   const label = callStatusLabel(status as CallUiStatus, {
     isVideo,
-    seconds,
+    seconds: status === "connected" ? 0 : seconds,
   });
 
   const showTimer = status === "connected";
@@ -105,11 +96,7 @@ export default function InCallOverlay({
           onPress={onMute}
           accessibilityLabel="Toggle mute"
         >
-          <Ionicons
-            name={isMuted ? "mic-off" : "mic"}
-            size={24}
-            color="#fff"
-          />
+          <Ionicons name={isMuted ? "mic-off" : "mic"} size={24} color="#fff" />
           <Text style={st.ctrlText}>{isMuted ? "Unmute" : "Mute"}</Text>
         </TouchableOpacity>
 
@@ -123,9 +110,7 @@ export default function InCallOverlay({
             size={24}
             color="#fff"
           />
-          <Text style={st.ctrlText}>
-            {isSpeaker ? "Speaker" : "Earpiece"}
-          </Text>
+          <Text style={st.ctrlText}>{isSpeaker ? "Speaker" : "Earpiece"}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -155,9 +140,7 @@ const st = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 34,
     paddingHorizontal: 18,
-    backgroundColor: "rgba(15, 23, 42, 0.88)",
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    backgroundColor: "transparent",
   },
   header: {
     alignItems: "center",
@@ -169,25 +152,42 @@ const st = StyleSheet.create({
     borderRadius: 36,
     backgroundColor: "#1e293b",
     marginBottom: 10,
+    // ring + soft shadow so the circular avatar stays distinct on a bright/transparent backdrop
+    borderWidth: 2,
+    borderColor: "rgba(255,255,255,0.35)",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.45,
+    shadowRadius: 6,
+    elevation: 4,
   },
   name: {
     fontSize: 20,
     fontWeight: "800",
     color: "#fff",
     maxWidth: "90%",
+    textShadowColor: "rgba(0,0,0,0.65)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
   },
   label: {
     marginTop: 4,
     fontSize: 13,
-    color: "#cbd5e1",
+    color: "#e2e8f0",
     textAlign: "center",
     maxWidth: "90%",
+    textShadowColor: "rgba(0,0,0,0.65)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
   },
   timer: {
     marginTop: 6,
     fontSize: 14,
     fontWeight: "700",
-    color: "#a78bfa",
+    color: "#c4b5fd",
+    textShadowColor: "rgba(0,0,0,0.7)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
   },
   controls: {
     flexDirection: "row",
@@ -200,16 +200,22 @@ const st = StyleSheet.create({
     justifyContent: "center",
     paddingVertical: 8,
     borderRadius: 16,
-    backgroundColor: "rgba(255,255,255,0.08)",
+    // a touch more opaque than 0.08 so the pill edge is visible on a bright frame, still see-through
+    backgroundColor: "rgba(15, 23, 42, 0.32)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
   },
   ctrlActive: {
-    backgroundColor: "rgba(124, 58, 237, 0.35)",
+    backgroundColor: "rgba(124, 58, 237, 0.55)",
   },
   ctrlText: {
     marginTop: 4,
     fontSize: 11,
     fontWeight: "700",
-    color: "#e2e8f0",
+    color: "#f1f5f9",
+    textShadowColor: "rgba(0,0,0,0.65)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
   endBtn: {
     backgroundColor: "#ef4444",

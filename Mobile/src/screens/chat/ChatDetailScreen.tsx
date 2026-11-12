@@ -352,11 +352,24 @@ export default function ChatDetailScreen() {
       Alert.alert("Call unavailable", "No valid user selected.");
       return;
     }
+    
+    const rawName =
+      typeof displayPartner?.name === "string" && displayPartner.name.trim()
+        ? displayPartner.name.trim().slice(0, 60)
+        : null;
+    const rawPhoto = Array.isArray(displayPartner?.photos)
+      ? displayPartner.photos.find((p: any) => p?.isPrimary === true)?.url ||
+        displayPartner.photos[0]?.url ||
+        null
+      : null;
+    const safePhoto =
+      typeof rawPhoto === "string" && isSafeMediaUrl(rawPhoto) ? rawPhoto : null;
 
     void beginCall(
       partnerId,
       isVideo ? "video" : "audio",
       conversationId && isObjectId(conversationId) ? conversationId : undefined,
+      { name: rawName, photo: safePhoto },
     );
   };
 
