@@ -1,7 +1,13 @@
 import mongoose from "mongoose";
 import Notification from "../models/Notification.js";
+import MobilePushToken from "../models/MobilePushToken.js";
 import { getIO } from "../sockets/socket.js";
 import { logAudit } from "../utils/auditLogger.js";
+
+// Expo push tokens look like ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]. Validate by shape so this
+// route needs NO expo-server-sdk import (the sender in utils/push.js owns that dependency).
+const EXPO_TOKEN_RE = /^ExponentPushToken\[[\w-]{8,}\]$/;
+const PUSH_PLATFORMS = new Set(["ios", "android"]);
 
 const NOTIFICATIONS_PER_PAGE = 20;
 const MAX_LIMIT = 100;
@@ -297,6 +303,52 @@ export const getUnreadCount = async (req, res, next) => {
       isRead: false,
     });
     res.status(200).json({ success: true, count: unreadCount });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ── MOBILE PUSH-TOKEN LIFECYCLE (H1) ──
+// Bind to the AUTHENTICATED user (req.user._id), never a body userId, and validate format+platform
+// before any write. Upsert re-points a token to the current user on login switch (so a device that
+// logs out of A into B stops delivering A's pushes). The token is a device credential: never logged.
+export const registerPushToken = async (req, res, next) => {
+  try {
+    const { token, platform } = req.body || {};
+    if (typeof token !== "string" || !EXPO_TOKEN_RE.test(token))
+      return res.status(400).json({ success: false, message: "Invalid push token" });
+    if (!PUSH_PLATFORMS.has(platform))
+      return res.status(400).json({ success: false, message: "Invalid platform" });
+    await MobilePushToken.updateOne(
+      { token },
+      {
+        $set: {
+          user: req.user._id,
+          platform,
+          isActive: true,
+          lastFailureAt: null,
+          failureReason: null,
+        },
+        $setOnInsert: { token },
+      },
+      { upsert: true },
+    );
+    res.status(200).json({ success: true });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Scope by req.user._id so one user cannot deactivate another's token by guessing it.
+export const unregisterPushToken = async (req, res, next) => {
+  try {
+    const { token } = req.body || {};
+    if (typeof token === "string" && token)
+      await MobilePushToken.updateOne(
+        { token, user: req.user._id },
+        { $set: { isActive: false } },
+      );
+    res.status(200).json({ success: true });
   } catch (error) {
     next(error);
   }

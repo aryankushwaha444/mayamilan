@@ -13,9 +13,15 @@
 //
 // NATIVE:
 //  - react-native-webrtc static import is compiler-probed
-//  - expo-audio is used for mic permission + call audio mode
-//  - react-native-incall-manager is lazily required and guarded
+//  - expo-audio is used for mic permission (+ fallback audio mode only if incall-manager is absent)
+//  - react-native-incall-manager is lazily required, default-export unwrapped, and guarded
 //  - expo-image-picker is lazily required for camera permission and guarded
+//
+// AUDIO ROUTING (earpiece vs loudspeaker):
+//  - incall-manager is the SOLE authority for the route while a call is active
+//  - it is started AFTER getUserMedia (libwebrtc initialises/overrides the AVAudioSession there)
+//  - the route is re-asserted on a short schedule after start / remote track / connected,
+//    because libwebrtc re-activates the session asynchronously and resets it to the receiver
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -36,7 +42,7 @@ import { useSocket } from "../context/SocketContext";
 import { useAlert } from "../context/AlertContext";
 import { isObjectId } from "../utils/media";
 import { sanitizeIceServers } from "../utils/webrtcSecurity";
-
+import { playRingtone, stopRingtone } from "../utils/callSounds";
 import {
   sanitizeCallId,
   sanitizePeer,
@@ -58,6 +64,10 @@ type Phase = "idle" | "outgoing" | "incoming" | "connecting" | "connected";
 const MAX_PENDING_CANDIDATES = 100;
 const OUTGOING_NO_ANSWER_MS = 30_000;
 
+// libwebrtc re-activates / resets the audio session at several points after the call starts.
+// Re-applying the desired route at these offsets (ms) beats those resets.
+const ROUTE_REASSERT_DELAYS_MS = [150, 400, 900, 1800, 3500];
+
 const SAFE_END_REASONS = new Set([
   "hangup",
   "declined",
@@ -71,12 +81,33 @@ const SAFE_END_REASONS = new Set([
   "error",
 ]);
 
+// ---------------------------------------------------------------------------
+// incall-manager access
+//
+// FIX #1 (the most likely cause of "speaker ON still plays on earpiece"):
+// react-native-incall-manager does `export default new InCallManager()`. With Metro/Babel,
+// `require()` therefore returns `{ __esModule: true, default: instance }`. The old code treated
+// that wrapper as the instance, so `icm` was truthy but `icm.start`, `icm.setSpeakerphoneOn`, etc.
+// were all undefined and every call was silently swallowed by try/catch. Unwrap `.default`.
+// ---------------------------------------------------------------------------
+let cachedIcm: any | undefined;
+
 const getInCallManager = (): any => {
+  if (cachedIcm !== undefined) return cachedIcm;
   try {
-    return require("react-native-incall-manager");
+    const mod = require("react-native-incall-manager");
+    const inst = mod?.default ?? mod;
+    cachedIcm = inst && typeof inst.start === "function" ? inst : null;
   } catch {
-    return null;
+    cachedIcm = null;
   }
+  if (!cachedIcm) {
+    console.warn(
+      "[route] react-native-incall-manager NOT available. Install it and rebuild the dev client: " +
+        "`cd ios && pod install && npx expo run:ios --device`",
+    );
+  }
+  return cachedIcm;
 };
 
 const getImagePicker = (): any => {
@@ -86,6 +117,35 @@ const getImagePicker = (): any => {
     return null;
   }
 };
+
+// ---------------------------------------------------------------------------
+// FIX #2: apply BOTH primitives instead of "force, else transient".
+//  - setForceSpeakerphoneOn(bool): persistent (iOS DefaultToSpeaker category option / Android force flag)
+//  - setSpeakerphoneOn(bool): transient output-port override (iOS) / speakerphone flag (Android)
+// Earlier code returned after the first one succeeded, so if libwebrtc wiped the category option the
+// override was never there to back it up (and vice versa). Applying both is idempotent and robust.
+// ---------------------------------------------------------------------------
+function applySpeakerRoute(icm: any, on: boolean): void {
+  if (!icm) return;
+
+  if (typeof icm.setForceSpeakerphoneOn === "function") {
+    try {
+      icm.setForceSpeakerphoneOn(on);
+    } catch (e) {
+      console.warn("[route] setForceSpeakerphoneOn failed:", e);
+    }
+  }
+
+  if (typeof icm.setSpeakerphoneOn === "function") {
+    try {
+      icm.setSpeakerphoneOn(on);
+    } catch (e) {
+      console.warn("[route] setSpeakerphoneOn failed:", e);
+    }
+  }
+
+  console.log("[route] applied speaker =", on);
+}
 
 export function useCall() {
   const { socket } = useSocket();
@@ -114,6 +174,8 @@ export function useCall() {
   const mediaTypeRef = useRef<CallMediaType>("audio");
   const isCallerRef = useRef(false);
   const isSpeakerRef = useRef(true);
+  const isMutedRef = useRef(false);
+  const videoOffRef = useRef(false);
   const facingModeRef = useRef<"user" | "environment">("user");
   const peerMetaRef = useRef<{ name: string | null; photo: string | null }>({
     name: null,
@@ -129,6 +191,7 @@ export function useCall() {
 
   const secondsTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const noAnswerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const routeTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   const mountedRef = useRef(true);
   const endCallRef = useRef<(reason?: string) => Promise<void> | void>(
@@ -153,6 +216,48 @@ export function useCall() {
   useEffect(() => {
     isSpeakerRef.current = isSpeaker;
   }, [isSpeaker]);
+
+  // ---------------------------------------------------------------------------
+  // Route re-assertion scheduler
+  // ---------------------------------------------------------------------------
+  const clearRouteTimers = useCallback(() => {
+    routeTimersRef.current.forEach((t) => clearTimeout(t));
+    routeTimersRef.current = [];
+  }, []);
+
+  // FIX #3: apply now AND on a short schedule. libwebrtc re-activates the AVAudioSession after
+  // getUserMedia, after setRemoteDescription, on the first remote track and on `connected`, each time
+  // resetting the output to the receiver. A single apply (as before) loses that race.
+  const reassertRoute = useCallback(() => {
+    clearRouteTimers();
+
+    const run = () => {
+      if (phaseRef.current === "idle") return;
+      applySpeakerRoute(getInCallManager(), isSpeakerRef.current);
+    };
+
+    run();
+    ROUTE_REASSERT_DELAYS_MS.forEach((ms) => {
+      routeTimersRef.current.push(setTimeout(run, ms));
+    });
+  }, [clearRouteTimers]);
+
+  // RINGTONES: synchronise the native player with phase (sanctioned Effect use).
+  useEffect(() => {
+    if (phase === "incoming") {
+      void playRingtone();
+    }
+    return () => {
+      void stopRingtone();
+    };
+  }, [phase]);
+
+  // Re-assert the route the moment the call reaches `connected` (and on the delayed schedule).
+  useEffect(() => {
+    if (phase === "connected" || phase === "connecting") {
+      reassertRoute();
+    }
+  }, [phase, reassertRoute]);
 
   const setPhaseSafe = useCallback((p: Phase) => {
     phaseRef.current = p;
@@ -200,6 +305,21 @@ export function useCall() {
   }, []);
 
   const resetAudio = useCallback(async () => {
+    const icm = getInCallManager();
+
+    try {
+      // 0 / null = back to default (un-force) so the next call starts clean
+      icm?.setForceSpeakerphoneOn?.(null);
+    } catch {}
+
+    try {
+      icm?.stop?.();
+    } catch {}
+
+    try {
+      icm?.keepAwake?.(false);
+    } catch {}
+
     try {
       await setIsAudioActiveAsync(false);
     } catch {}
@@ -211,20 +331,33 @@ export function useCall() {
         interruptionMode: "mixWithOthers",
       } as any);
     } catch {}
-
-    const icm = getInCallManager();
-
-    try {
-      icm?.stop?.();
-    } catch {}
-
-    try {
-      icm?.keepAwake?.(false);
-    } catch {}
   }, []);
 
   const configureAudio = useCallback(
     async (mt: CallMediaType, speaker: boolean) => {
+      const icm = getInCallManager();
+      console.log("[route] configureAudio icm=", !!icm, "speaker=", speaker);
+
+      if (icm) {
+        // SOLE-AUTHORITY PATH: incall-manager owns the audio session during the call.
+        // expo-audio is deliberately NOT touched here (a second setCategory/setActive clobbers the route).
+        try {
+          icm.start({
+            media: mt === "video" ? "video" : "audio",
+            auto: false, // we manage ringtone ourselves; don't let icm play its own ringback
+          });
+        } catch (e) {
+          console.warn("[route] icm.start failed:", e);
+        }
+        try {
+          icm.keepAwake?.();
+        } catch {}
+
+        applySpeakerRoute(icm, speaker);
+        return;
+      }
+
+      // FALLBACK (icm absent): degraded expo-audio routing.
       try {
         await setAudioModeAsync({
           allowsRecording: true,
@@ -232,31 +365,8 @@ export function useCall() {
           interruptionMode: "doNotMix",
         } as any);
       } catch {}
-
       try {
         await setIsAudioActiveAsync(true);
-      } catch {}
-
-      const icm = getInCallManager();
-
-      if (!icm) {
-        console.warn(
-          "⚠️ useCall/configureAudio: react-native-incall-manager is UNAVAILABLE in this build — " +
-            "iOS audio session will not be activated, so calls can have video but NO sound. " +
-            "Rebuild the dev client: `npx expo run:ios --device`.",
-        );
-      }
-
-      try {
-        icm?.start?.({ media: mt === "video" ? "video" : "audio" });
-      } catch {}
-
-      try {
-        icm?.keepAwake?.();
-      } catch {}
-
-      try {
-        icm?.setSpeakerphoneOn?.(speaker);
       } catch {}
     },
     [],
@@ -279,16 +389,11 @@ export function useCall() {
   const acquireLocal = useCallback(
     async (mt: CallMediaType): Promise<MediaStream> => {
       await ensurePermissions(mt);
-      await configureAudio(mt, isSpeakerRef.current);
 
       let stream: any = null;
 
       if (mt === "video") {
         try {
-          // Cap fps + use a moderate frame: a high-rate rear-sensor readout is a common trigger for the
-          // back camera's autofocus/OIS actuator to resonate (the buzzing you feel). Lower fps + smaller
-          // frame calms it; the in-place _switchCamera path (preferred) also avoids the sensor re-init
-          // that the replaceTrack fallback causes.
           stream = await mediaDevices.getUserMedia({
             audio: true,
             video: {
@@ -334,9 +439,15 @@ export function useCall() {
       localStreamRef.current = stream;
       if (mountedRef.current) setLocalStream(stream);
 
+      // FIX #4: configure the audio session AFTER getUserMedia, not before. getUserMedia makes
+      // react-native-webrtc initialise its own AVAudioSession (playAndRecord / voiceChat = receiver).
+      // Configuring before it meant webrtc overwrote our speaker route immediately.
+      await configureAudio(mediaTypeRef.current, isSpeakerRef.current);
+      reassertRoute();
+
       return stream;
     },
-    [configureAudio, ensurePermissions, stopStream],
+    [configureAudio, ensurePermissions, reassertRoute, stopStream],
   );
 
   const emit = useCallback((event: string, payload?: any) => {
@@ -355,6 +466,7 @@ export function useCall() {
   const teardown = useCallback(async () => {
     clearSecondsTimer();
     clearNoAnswerTimer();
+    clearRouteTimers();
 
     pendingCandidatesRef.current = [];
     remoteDescSetRef.current = false;
@@ -386,6 +498,8 @@ export function useCall() {
     callIdRef.current = null;
     peerIdRef.current = null;
     isCallerRef.current = false;
+    isMutedRef.current = false;
+    videoOffRef.current = false;
 
     if (mountedRef.current) {
       setLocalStream(null);
@@ -403,6 +517,7 @@ export function useCall() {
     setPhaseSafe("idle");
   }, [
     clearNoAnswerTimer,
+    clearRouteTimers,
     clearSecondsTimer,
     resetAudio,
     setPhaseSafe,
@@ -575,6 +690,11 @@ export function useCall() {
         if (stream && mountedRef.current) {
           setRemoteStream(stream);
         }
+
+        // Remote audio starting is another point where libwebrtc resets the route.
+        if (e?.track?.kind === "audio") {
+          reassertRoute();
+        }
       };
 
       pc.onconnectionstatechange = () => {
@@ -589,6 +709,7 @@ export function useCall() {
 
           setPhaseSafe("connected");
           setStatusSafe("connected");
+          reassertRoute();
         } else if (st === "failed") {
           void endCallRef.current?.("error");
         }
@@ -596,7 +717,14 @@ export function useCall() {
 
       return pc;
     },
-    [emit, emitSignal, setPhaseSafe, setStatusSafe, startSecondsTimer],
+    [
+      emit,
+      emitSignal,
+      reassertRoute,
+      setPhaseSafe,
+      setStatusSafe,
+      startSecondsTimer,
+    ],
   );
 
   const establishCallerMedia = useCallback(
@@ -643,8 +771,6 @@ export function useCall() {
 
       setError(null);
       setMediaType(safeMt);
-      // Seed the caller UI with the peer identity the launch site already has. Backward compatible:
-      // callers that omit peerMeta behave exactly as before (null -> "Unknown" until they pass it).
       peerMetaRef.current = {
         name: peerMeta?.name ?? null,
         photo: peerMeta?.photo ?? null,
@@ -665,19 +791,11 @@ export function useCall() {
       clearNoAnswerTimer();
       noAnswerTimerRef.current = setTimeout(() => {
         if (phaseRef.current !== "outgoing") return;
-
-        if (callIdRef.current) {
-          emit("call:end", {
-            callId: callIdRef.current,
-            reason: "timeout",
-          });
-        }
-
-        finalize("no-answer");
-        void teardown();
+        // Single exit path: emits call:end (if we have a callId), finalizes, tears down.
+        void endCallRef.current?.("timeout");
       }, OUTGOING_NO_ANSWER_MS);
     },
-    [clearNoAnswerTimer, emit, finalize, setPhaseSafe, setStatusSafe, teardown],
+    [clearNoAnswerTimer, emit, setPhaseSafe, setStatusSafe],
   );
 
   const acceptCall = useCallback(async () => {
@@ -698,7 +816,7 @@ export function useCall() {
       emit("call:accept", { callId: callIdRef.current });
     } catch (e: any) {
       const msg = sanitizeErrorMessage(e?.message);
-      setError(msg);
+      if (mountedRef.current) setError(msg);
 
       if (callIdRef.current) {
         emit("call:reject", {
@@ -724,28 +842,27 @@ export function useCall() {
     void teardown();
   }, [emit, finalize, teardown]);
 
+  // Pure handlers: side effects live in the handler body, state mirrors the ref.
   const toggleMute = useCallback(() => {
-    setIsMuted((m) => {
-      const next = !m;
-      localStreamRef.current?.getAudioTracks?.().forEach((t: any) => {
-        t.enabled = !next;
-      });
-      return next;
+    const next = !isMutedRef.current;
+    isMutedRef.current = next;
+    localStreamRef.current?.getAudioTracks?.().forEach((t: any) => {
+      t.enabled = !next;
     });
+    setIsMuted(next);
   }, []);
 
   const toggleVideo = useCallback(() => {
-    setVideoOff((v) => {
-      const next = !v;
-      localStreamRef.current?.getVideoTracks?.().forEach((t: any) => {
-        t.enabled = !next;
-      });
-      return next;
+    const next = !videoOffRef.current;
+    videoOffRef.current = next;
+    localStreamRef.current?.getVideoTracks?.().forEach((t: any) => {
+      t.enabled = !next;
     });
+    setVideoOff(next);
   }, []);
 
   const toggleCamera = useCallback(async () => {
-    if (mediaTypeRef.current !== "video" || videoOff) return;
+    if (mediaTypeRef.current !== "video" || videoOffRef.current) return;
     const stream = localStreamRef.current;
     const videoTrack = stream?.getVideoTracks?.()[0];
     if (!videoTrack) return;
@@ -762,7 +879,6 @@ export function useCall() {
       try {
         (videoSender as any)._switchCamera();
         facingModeRef.current = nextFacing;
-        console.log("[camera] flipped via sender._switchCamera ->", nextFacing);
         return;
       } catch {}
     }
@@ -770,7 +886,6 @@ export function useCall() {
       try {
         (videoTrack as any)._switchCamera();
         facingModeRef.current = nextFacing;
-        console.log("[camera] flipped via track._switchCamera ->", nextFacing);
         return;
       } catch {}
     }
@@ -798,33 +913,27 @@ export function useCall() {
         videoTrack.stop();
       } catch {}
       localStreamRef.current = preview;
-      if (mountedRef.current) setLocalStream(preview); // new identity -> tile re-derives URL
+      if (mountedRef.current) setLocalStream(preview);
       facingModeRef.current = nextFacing;
-      console.log("[camera] flipped via replaceTrack fallback ->", nextFacing);
+
+      // getUserMedia can reset the audio session again.
+      reassertRoute();
     } catch (e) {
       console.warn("[camera] flip failed", e);
     }
-  }, [videoOff]);
+  }, [reassertRoute]);
 
+  // SPEAKER TOGGLE: pure state update + route work in the handler body.
+  // incall-manager is the sole authority; the route is applied now and re-asserted on a schedule
+  // so libwebrtc cannot silently revert it.
   const toggleSpeaker = useCallback(() => {
-    setIsSpeaker((s) => {
-      const next = !s;
-      isSpeakerRef.current = next;
+    const next = !isSpeakerRef.current;
+    isSpeakerRef.current = next;
+    setIsSpeaker(next);
 
-      const icm = getInCallManager();
-      try {
-        icm?.setSpeakerphoneOn?.(next);
-      } catch {}
-
-      void setAudioModeAsync({
-        allowsRecording: true,
-        shouldRouteThroughEarpiece: !next,
-        interruptionMode: "doNotMix",
-      } as any).catch(() => {});
-
-      return next;
-    });
-  }, []);
+    if (phaseRef.current === "idle") return; // nothing to route yet; applied on call start
+    reassertRoute();
+  }, [reassertRoute]);
 
   useEffect(() => {
     if (!socket) return;
@@ -838,6 +947,8 @@ export function useCall() {
       if (!cid || !to || !isObjectId(to) || !mt) return;
       if (phaseRef.current !== "outgoing") return;
       if (pcRef.current) return;
+      // server must echo the callee we asked for
+      if (peerIdRef.current && to !== peerIdRef.current) return;
 
       callIdRef.current = cid;
       peerIdRef.current = to;
@@ -846,8 +957,6 @@ export function useCall() {
 
       setCallIdSync(cid);
       setMediaType(mt);
-      // Preserve the seeded caller identity instead of clobbering it to null (this was the second
-      // half of the "Unknown" bug: even a seeded name got wiped when call:ready arrived).
       setPeer({ _id: to, ...peerMetaRef.current });
 
       const pc = buildPc(ice);
@@ -870,7 +979,7 @@ export function useCall() {
       try {
         await establishCallerMedia(pc, cid);
       } catch (e: any) {
-        setError(sanitizeErrorMessage(e?.message));
+        if (mountedRef.current) setError(sanitizeErrorMessage(e?.message));
         await endCallRef.current?.("error");
       }
     };
@@ -880,6 +989,9 @@ export function useCall() {
       const from = sanitizePeer(payload?.from);
       const mt = sanitizeMediaType(payload?.mediaType);
       const ice = payload?.iceServers;
+
+      // duplicate ring for the call we're already handling -> ignore (don't reject our own call)
+      if (cid && cid === callIdRef.current) return;
 
       if (!cid || !from || !mt) {
         if (cid) emit("call:reject", { callId: cid, reason: "busy" });
@@ -1009,6 +1121,9 @@ export function useCall() {
               });
             }
           }
+
+          // Negotiation is another libwebrtc session re-activation point.
+          reassertRoute();
         } catch (e) {
           console.warn("setRemoteDescription failed", e);
         }
@@ -1030,7 +1145,7 @@ export function useCall() {
 
     const onError = (payload: any) => {
       const msg = sanitizeErrorMessage(payload?.message);
-      setError(msg);
+      if (mountedRef.current) setError(msg);
 
       if (phaseRef.current !== "idle") {
         finalize("failed");
@@ -1068,6 +1183,7 @@ export function useCall() {
     establishCallerMedia,
     finalize,
     flushPendingCandidates,
+    reassertRoute,
     setCallIdSync,
     setPhaseSafe,
     setStatusSafe,
@@ -1088,6 +1204,7 @@ export function useCall() {
 
       clearSecondsTimer();
       clearNoAnswerTimer();
+      clearRouteTimers();
 
       const pc = pcRef.current;
       pcRef.current = null;
@@ -1114,7 +1231,13 @@ export function useCall() {
 
       void resetAudio();
     };
-  }, [clearNoAnswerTimer, clearSecondsTimer, resetAudio, stopStream]);
+  }, [
+    clearNoAnswerTimer,
+    clearRouteTimers,
+    clearSecondsTimer,
+    resetAudio,
+    stopStream,
+  ]);
 
   const statusLabel = callStatusLabel(status, {
     isVideo: mediaType === "video",

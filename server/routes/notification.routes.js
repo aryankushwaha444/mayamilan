@@ -12,6 +12,8 @@ import {
   markAsRead, // ✅ ADDED
   deleteNotification,
   deleteAllNotifications,
+  registerPushToken, // ✅ mobile push-token lifecycle (H1)
+  unregisterPushToken,
 } from "../controllers/notification.controller.js";
 
 const router = express.Router();
@@ -20,10 +22,6 @@ const router = express.Router();
 // RATE LIMITERS
 // ═══════════════════════════════════════════
 
-/**
- * Prevents spamming bulk actions (Delete All / Mark All Read)
- * which cause heavy database write operations.
- */
 const bulkActionLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 10, // Max 10 bulk actions per minute
@@ -33,6 +31,15 @@ const bulkActionLimiter = rateLimit({
     success: false,
     message: "Too many bulk actions. Please slow down.",
   },
+});
+
+// 🔒 H1: bound token registrations so a device can't flood the MobilePushToken collection.
+const pushTokenLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: "Too many push-token operations. Slow down." },
 });
 
 // ═══════════════════════════════════════════
@@ -67,6 +74,24 @@ router.get(
 
 // 2. Lightweight endpoint for navbar badge count
 router.get("/unread-count", protect, getUnreadCount);
+
+// 2b. Mobile (Expo/APNs) push-token lifecycle. MUST precede the /:id routes below so
+// DELETE /push-token isn't captured as DELETE /:id. Body limit 1kb bounds a giant-payload
+// DoS while never rejecting a real ~50-90 byte Expo token.
+router.post(
+  "/push-token",
+  protect,
+  pushTokenLimiter,
+  jsonLimit("1kb"),
+  registerPushToken,
+);
+router.delete(
+  "/push-token",
+  protect,
+  pushTokenLimiter,
+  jsonLimit("1kb"),
+  unregisterPushToken,
+);
 
 // 3. Mark ALL notifications as read
 router.put(

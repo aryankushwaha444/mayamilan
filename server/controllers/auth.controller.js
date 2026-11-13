@@ -44,6 +44,7 @@ import {
 } from "../utils/generateToken.js";
 import redis from "../utils/cache.js";
 import { sanitize } from "../utils/sanitize.js";
+import { notifyOfflineRecipient } from "../utils/push.js";
 
 // ═══════════════════════════════════════════
 // CONSTANTS
@@ -1525,9 +1526,8 @@ const restoreMatchesForReactivatedUser = async (userId, req) => {
         { recipient: other, sender: me, type: "match" },
       ],
     });
-
     if (!already) {
-      await Notification.insertMany([
+      const rows = await Notification.insertMany([
         {
           recipient: me,
           sender: other,
@@ -1542,7 +1542,11 @@ const restoreMatchesForReactivatedUser = async (userId, req) => {
           message: "You matched!",
           isRead: false,
         },
-      ]).catch(() => {});
+      ]).catch(() => null);
+      // This restore path had NO push on either channel before; the row-helper is the right
+      // tool here (no competing sendPushIfOffline to duplicate). Generic "You matched!" banner,
+      // presence-gated web+mobile, cooldown'd, bidi-stripped. rows null -> insert failed -> no push.
+      if (rows) for (const r of rows) void notifyOfflineRecipient(r);
     }
 
     const io = getIO();

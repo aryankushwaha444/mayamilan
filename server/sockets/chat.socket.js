@@ -5,6 +5,45 @@ import User from "../models/User.js";
 import Match from "../models/Match.js";
 import { sanitize } from "../utils/sanitize.js"; // ✅ ADDED for XSS protection
 
+// ── OFFLINE-MESSAGE PUSH (Tier-1). Mirrors call.socket's lazy, crash-safe push access: a missing/
+// stale native push layer degrades to "no banner" instead of throwing into send_message. The message
+// is still persisted + socket-emitted above; if the receiver is offline those emits reach nobody, so
+// this is the ONLY thing that wakes a closed app for a message.
+const CHAT_PUSH_COOLDOWN_MS = 60000; // H4: <=1 push per (sender,receiver) per 60s
+const chatPushCooldown = new Map(); // "sender:receiver" -> lastPushTs
+// Full control + zero-width + bidi + BOM strip. The web SW pins dir:"ltr" so it tolerates surviving
+// bidi, but MOBILE notifications follow the text's bidi (no dir pin), so a malicious sender name must
+// be stripped here or it visually spoofs the lock-screen banner.
+const PUSH_TEXT_RE =
+  /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u200E-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const sanitizePushText = (v, max) =>
+  typeof v === "string"
+    ? v.replace(PUSH_TEXT_RE, "").replace(/\s+/g, " ").trim().slice(0, max)
+    : "";
+
+let ChatPushMod = null;
+const getChatPushers = async () => {
+  if (ChatPushMod !== null) return ChatPushMod;
+  try {
+    const mod = await import("../utils/push.js");
+    ChatPushMod = {
+      web: typeof mod.sendPush === "function" ? mod.sendPush : null,
+      mobile:
+        typeof mod.sendMobilePush === "function" ? mod.sendMobilePush : null,
+    };
+  } catch {
+    ChatPushMod = { web: null, mobile: null };
+  }
+  return ChatPushMod;
+};
+
+// prune the cooldown map (idiomatic with the codebase's other janitors; .unref so it never holds the loop).
+setInterval(() => {
+  const cutoff = Date.now() - 5 * 60 * 1000;
+  for (const [k, v] of chatPushCooldown.entries())
+    if (v < cutoff) chatPushCooldown.delete(k);
+}, 60 * 1000).unref?.();
+
 const registerChatSocket = (io, socket) => {
   const currentUserId = socket.user._id.toString();
 
@@ -18,10 +57,10 @@ const registerChatSocket = (io, socket) => {
       User.findById(userId2).select("blockedUsers").lean(),
     ]);
     const u1Blocked = (user1?.blockedUsers || []).some(
-      (id) => id.toString() === userId2.toString()
+      (id) => id.toString() === userId2.toString(),
     );
     const u2Blocked = (user2?.blockedUsers || []).some(
-      (id) => id.toString() === userId1.toString()
+      (id) => id.toString() === userId1.toString(),
     );
     return u1Blocked || u2Blocked;
   };
@@ -149,7 +188,7 @@ const registerChatSocket = (io, socket) => {
       }
 
       const receiverId = conversation.participants.find(
-        (participant) => participant.toString() !== currentUserId
+        (participant) => participant.toString() !== currentUserId,
       );
 
       if (!receiverId) {
@@ -195,7 +234,7 @@ const registerChatSocket = (io, socket) => {
         conversation.hiddenBy?.some((id) => id.toString() === receiverIdStr)
       ) {
         conversation.hiddenBy = conversation.hiddenBy.filter(
-          (id) => id.toString() !== receiverIdStr
+          (id) => id.toString() !== receiverIdStr,
         );
       }
 
@@ -204,7 +243,7 @@ const registerChatSocket = (io, socket) => {
       // Also ensure it's removed from the User's hiddenConversations array
       await User.updateOne(
         { _id: receiverId },
-        { $pull: { hiddenConversations: conversationId } }
+        { $pull: { hiddenConversations: conversationId } },
       );
 
       const populatedMessage = await Message.findById(message._id)
@@ -214,7 +253,7 @@ const registerChatSocket = (io, socket) => {
 
       io.to(`conversation:${conversationId}`).emit(
         "new_message",
-        populatedMessage
+        populatedMessage,
       );
 
       io.to(`user:${receiverIdStr}`).emit("conversation_updated", {
@@ -236,6 +275,50 @@ const registerChatSocket = (io, socket) => {
           messageId: message._id,
           conversationId,
         });
+      } else {
+        // OFFLINE RECEIVER = push (Tier-1). The socket emits above reached nobody (no live socket in
+        // user:${receiverIdStr}), so without this the message is invisible until the receiver reopens
+        // the app — the exact "no message sound when closed" bug. SECURITY:
+        //  H7  no message TEXT in the push (lock-screen leakage) -> generic title, body "Tap to open".
+        //  H3  data carries IDS ONLY (type/conversationId/messageId); never the text, never a token.
+        //  H4  per-(sender,receiver) cooldown bounds flood: socket.js checkMessageRate allows 30/min,
+        //      so an uncapped offline victim would get up to 30 pushes/min (spam + APNs/Expo cost). The
+        //      [S1] limiter in notification.socket does NOT cover this path (it gates user read/delete,
+        //      not inbound send_message pushes), so the cooldown lives here.
+        //  bidi strip on the sender name (mobile notifications have no dir-pin, unlike the web SW).
+        const ck = `${currentUserId}:${receiverIdStr}`;
+        const last = chatPushCooldown.get(ck) || 0;
+        const nowTs = Date.now();
+        if (nowTs - last >= CHAT_PUSH_COOLDOWN_MS) {
+          chatPushCooldown.set(ck, nowTs);
+          const pushers = await getChatPushers();
+          const senderName =
+            sanitizePushText(populatedMessage?.sender?.name, 50) || "Someone";
+          const title = `${senderName} sent you a message`;
+          const msgId = String(message._id);
+          const convId = String(conversationId);
+          if (pushers.mobile) {
+            void pushers
+              .mobile(receiverIdStr, {
+                title,
+                body: "Tap to open",
+                data: { type: "message", conversationId: convId, messageId: msgId },
+              })
+              .catch(() => {});
+          }
+          if (pushers.web) {
+            // relative same-origin url -> the SW's safeSameOriginPath accepts it (H5); tap opens the
+            // conversation over the authed channel. tag dedupes so a burst collapses to one banner.
+            void pushers
+              .web(receiverIdStr, {
+                title,
+                body: "New message",
+                url: `/messages/${convId}`,
+                tag: `msg:${convId}`,
+              })
+              .catch(() => {});
+          }
+        }
       }
     } catch (error) {
       console.error("Send socket message error:", error);

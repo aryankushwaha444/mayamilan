@@ -68,11 +68,20 @@ export async function registerForPush(): Promise<string | null> {
       return null;
     }
 
-    // getExpoPushTokenAsync needs projectId on EAS/managed builds; guard so a missing
-    // config degrades instead of throwing.
-    const projectId = (Notifications as any).getExpoPushTokenAsync
-      ? undefined
-      : undefined;
+    // getExpoPushTokenAsync REQUIRES projectId on prebuild/dev-client builds; the old ternary
+    // set it to `undefined` in BOTH branches (a no-op bug), so the call ran with no projectId and
+    // threw / returned an unresolvable token -> mobile registration silently no-oped. Read the real
+    // id from the app config (EAS cloud builds inject extra.eas.projectId automatically; local
+    // `expo run:ios` does NOT, so you must add it to app.config.js — see Fix B). If absent, degrade
+    // to no token instead of crashing. Requires expo-constants: `npx expo install expo-constants`.
+    let projectId: string | undefined;
+    try {
+      const Constants = require("expo-constants");
+      projectId =
+        Constants?.default?.expoConfig?.extra?.eas?.projectId ??
+        Constants?.expoConfig?.extra?.eas?.projectId ??
+        undefined;
+    } catch {}
     const tokenResp = await Notifications.getExpoPushTokenAsync?.(
       projectId ? { projectId } : undefined
     );

@@ -15,6 +15,13 @@ export default {
 
     version: "1.0.0",
     orientation: "portrait",
+    // EAS project id — REQUIRED for getExpoPushTokenAsync on a prebuild/dev-client build
+    // (EAS-managed cloud builds inject this; local `expo run:ios` does NOT). Replace the value
+    // with the Project ID from `eas project:info` (or the expo.dev dashboard). Without it the
+    // mobile push token cannot resolve, so offline calls/messages never reach the device.
+    extra: {
+      eas: { projectId: "719cbf3f-7f34-458e-81fb-462024b228b4" },
+    },
     icon: "./assets/icon.png",
     userInterfaceStyle: "light",
     newArchEnabled: true,
@@ -27,8 +34,11 @@ export default {
     ios: {
       supportsTablet: true,
       bundleIdentifier: "com.mayamilan.mobile",
-
       infoPlist: {
+        // remote-notification = APNs delivery while backgrounded/closed (Tier 1 arrival);
+        // audio = keep call audio alive if the screen locks mid-call (App Store needs a
+        // valid reason — you have one: voice/video calls).
+        UIBackgroundModes: ["remote-notification", "audio"],
         NSCameraUsageDescription:
           "MayaMilan requires camera access to take profile photos and make video calls.",
 
@@ -95,9 +105,17 @@ export default {
 
       "@react-native-community/datetimepicker",
 
-      // Required for PostCard feed images.
-      // Fixes: Cannot find native module 'ExpoImage'
       "expo-image",
+
+      // Generates the iOS Push Notifications (aps-environment) entitlement during prebuild.
+      // Without it the token can't resolve on a real device, so offline call/message/notification
+      // pushes never reach the phone.
+      "expo-notifications",
+
+      // Generates the iOS Push Notifications (aps-environment) entitlement + Android
+      // firebase/notifications config during prebuild. WITHOUT this the push token cannot
+      // resolve on a real device, so offline calls/messages never reach the phone.
+      "expo-notifications",
 
       [
         "expo-splash-screen",

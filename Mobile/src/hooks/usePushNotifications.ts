@@ -56,6 +56,8 @@ export interface TappedNotification {
   entityId?: string;
   conversationId?: string;
   actorId?: string;
+  callId?: string;        // call push routing
+  mediaType?: string;     // "video" | "audio"
 }
 
 export function usePushNotifications(options?: {
@@ -95,6 +97,9 @@ export function usePushNotifications(options?: {
       if (isObjectId(data.conversationId))
         out.conversationId = data.conversationId;
       if (isObjectId(data.actorId)) out.actorId = data.actorId;
+      if (isObjectId(data.callId)) out.callId = data.callId;
+      if (data.mediaType === "video" || data.mediaType === "audio")
+        out.mediaType = data.mediaType;
       return Object.keys(out).length ? out : null;
     };
 

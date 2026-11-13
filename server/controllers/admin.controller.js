@@ -123,9 +123,11 @@ export const getAllUsers = async (req, res, next) => {
     const filter = {};
 
     if (search) {
+      const s = String(search); // array query -> string, never an operator/object into $regex
+      const rx = s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); // escape metachars -> no ReDoS, literal match
       filter.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } },
+        { name: { $regex: rx, $options: "i" } },
+        { email: { $regex: rx, $options: "i" } },
       ];
     }
 

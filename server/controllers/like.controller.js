@@ -6,7 +6,7 @@ import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import Notification from "../models/Notification.js";
 import { getIO } from "../sockets/socket.js";
-import { sendPushIfOffline, sendPush } from "../utils/push.js";
+import { sendPushIfOffline } from "../utils/push.js";
 import { logAudit } from "../utils/auditLogger.js";
 
 // ═══════════════════════════════════════════
@@ -361,12 +361,14 @@ export const likeUser = async (req, res, next) => {
 
     if (createdNewMatch && matchNotified && match) {
       const meDoc = await User.findById(me).select("name").lean();
-      sendPush(me, {
+      // presence-gated web+mobile (Edit 1): an online user already saw new_match on the socket,
+      // so we only push when offline; the offline user now gets the banner on BOTH channels.
+      sendPushIfOffline(me, {
         title: "It's a Match! 💕",
         body: `You and ${targetUser?.name || "someone"} liked each other`,
         url: `/messages?matchId=${match._id}`,
       });
-      sendPush(them, {
+      sendPushIfOffline(them, {
         title: "It's a Match! 💕",
         body: `You and ${meDoc?.name || "someone"} liked each other`,
         url: `/messages?matchId=${match._id}`,

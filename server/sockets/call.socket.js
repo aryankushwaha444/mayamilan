@@ -18,25 +18,25 @@ import {
 
 const RING_TIMEOUT_MS = parseInt(
   process.env.CALL_RING_TIMEOUT_MS || "30000",
-  10
+  10,
 );
 const CONNECT_DEADLINE_MS = parseInt(
   process.env.CALL_CONNECT_DEADLINE_MS || "45000",
-  10
+  10,
 );
 const WATCHDOG_INTERVAL_MS = parseInt(
   process.env.CALL_WATCHDOG_MS || "10000",
-  10
+  10,
 );
 const MAX_SDP_LEN = parseInt(process.env.CALL_MAX_SDP_LEN || "65536", 10);
 const CALL_SETUP_RATE = parseInt(process.env.CALL_SETUP_RATE_LIMIT || "20", 10);
 const CALL_SIGNAL_RATE = parseInt(
   process.env.CALL_SIGNAL_RATE_LIMIT || "300",
-  10
+  10,
 );
 const MAX_CONCURRENT_CALLS_PER_USER = parseInt(
   process.env.CALL_MAX_CONCURRENT_PER_USER || "3",
-  10
+  10,
 );
 const ICE_TTL_SEC = parseInt(process.env.TURN_CRED_TTL_SEC || "14400", 10);
 
@@ -112,15 +112,15 @@ const CLOUDFLARE_TURN_TTL_SEC = Math.min(
       process.env.CLOUDFLARE_TURN_TTL_SEC ||
         process.env.TURN_CRED_TTL_SEC ||
         "3600",
-      10
+      10,
     ) || 3600,
-    300
+    300,
   ),
-  43200
+  43200,
 );
 
 const CLOUDFLARE_TURN_ENABLED = Boolean(
-  CLOUDFLARE_ACCOUNT_ID && CLOUDFLARE_TURN_SERVICE_ID && CLOUDFLARE_API_TOKEN
+  CLOUDFLARE_ACCOUNT_ID && CLOUDFLARE_TURN_SERVICE_ID && CLOUDFLARE_API_TOKEN,
 );
 
 // Route 1 inputs (all optional; absent => Cloudflare API minting disabled, fall
@@ -156,10 +156,10 @@ const normalizeIceServer = (s) => {
   const rawUrls = Array.isArray(s.urls)
     ? s.urls
     : Array.isArray(s.uris)
-    ? s.uris
-    : typeof s.url === "string"
-    ? [s.url]
-    : [];
+      ? s.uris
+      : typeof s.url === "string"
+        ? [s.url]
+        : [];
   const urls = rawUrls.map((u) => String(u || "").trim()).filter(Boolean);
   if (!urls.length) return null;
   const out = { urls };
@@ -194,14 +194,14 @@ function turnCredentialsOverride() {
     u = new URL(CLOUDFLARE_TURN_CREDENTIALS_URL);
   } catch {
     console.warn(
-      "⚠️ CLOUDFLARE_TURN_CREDENTIALS_URL is not a valid URL; ignoring Route 1 (Cloudflare API minting disabled; static TURN_* fallback still available)."
+      "⚠️ CLOUDFLARE_TURN_CREDENTIALS_URL is not a valid URL; ignoring Route 1 (Cloudflare API minting disabled; static TURN_* fallback still available).",
     );
     return null;
   }
   if (u.protocol !== "https:") {
     console.warn(
       "⚠️ CLOUDFLARE_TURN_CREDENTIALS_URL must be https:// (got %s); ignoring Route 1 (token-leak guard).",
-      u.protocol
+      u.protocol,
     );
     return null;
   }
@@ -209,7 +209,7 @@ function turnCredentialsOverride() {
     console.warn(
       "⚠️ CLOUDFLARE_TURN_CREDENTIALS_URL host %j not in CLOUDFLARE_TURN_ALLOWED_HOSTS %j; ignoring Route 1 (SSRF/token-leak guard).",
       u.hostname,
-      CLOUDFLARE_TURN_ALLOWED_HOSTS
+      CLOUDFLARE_TURN_ALLOWED_HOSTS,
     );
     return null;
   }
@@ -221,7 +221,7 @@ function turnCredentialsOverride() {
       body = JSON.parse(CLOUDFLARE_TURN_CREDENTIALS_BODY_RAW);
     } catch {
       console.warn(
-        "⚠️ CLOUDFLARE_TURN_CREDENTIALS_BODY is not valid JSON; using default {ttl}."
+        "⚠️ CLOUDFLARE_TURN_CREDENTIALS_BODY is not valid JSON; using default {ttl}.",
       );
       body = { ttl: CLOUDFLARE_TURN_TTL_SEC };
     }
@@ -262,13 +262,13 @@ async function fetchCloudflareTurnIceServers() {
   if (cfTurnInFlight) return cfTurnInFlight; // coalesce concurrent requests
   if (turnPathHalted)
     throw new Error(
-      "Cloudflare TURN: the credentials endpoint returned success but its response keys were unrecognized (see the 🛑 log line); extend extractIce()/normalizeIceServer with those keys."
+      "Cloudflare TURN: the credentials endpoint returned success but its response keys were unrecognized (see the 🛑 log line); extend extractIce()/normalizeIceServer with those keys.",
     );
 
   const ov = turnCredentialsOverride();
   if (!ov) {
     throw new Error(
-      "Route 1 not configured: set CLOUDFLARE_TURN_CREDENTIALS_URL (copy the credentials curl from your dashboard's 'Realtime documentation'), or use the static TURN_* fallback."
+      "Route 1 not configured: set CLOUDFLARE_TURN_CREDENTIALS_URL (copy the credentials curl from your dashboard's 'Realtime documentation'), or use the static TURN_* fallback.",
     );
   }
 
@@ -276,7 +276,7 @@ async function fetchCloudflareTurnIceServers() {
     const { status, ok, json } = await fetchTurnAtUrl(
       ov.url,
       ov.method,
-      ov.body
+      ov.body,
     );
     if (!ok || json?.success === false) {
       const msg =
@@ -284,7 +284,7 @@ async function fetchCloudflareTurnIceServers() {
       if (status === 401 || status === 403) {
         turnPathHalted = true;
         throw new Error(
-          `Cloudflare TURN auth error (${msg}): token/scope problem, NOT a path problem — replace CLOUDFLARE_API_TOKEN with the Realtime Edit/Admin token.`
+          `Cloudflare TURN auth error (${msg}): token/scope problem, NOT a path problem — replace CLOUDFLARE_API_TOKEN with the Realtime Edit/Admin token.`,
         );
       }
       throw new Error(`Cloudflare TURN credential error (${status}): ${msg}`);
@@ -295,10 +295,10 @@ async function fetchCloudflareTurnIceServers() {
       turnPathHalted = true;
       console.error(
         "🛑 Cloudflare TURN: the configured credentials endpoint returned success but no recognized ICE list. response keys = %j. Extend extractIce()/normalizeIceServer with these keys (the PATH is correct; only the field names differ).",
-        keys
+        keys,
       );
       throw new Error(
-        `Cloudflare TURN unparsed response; keys=${keys.join(",")}`
+        `Cloudflare TURN unparsed response; keys=${keys.join(",")}`,
       );
     }
     const expApi = json?.result?.expiresAt
@@ -311,7 +311,7 @@ async function fetchCloudflareTurnIceServers() {
     cfTurnCache = { iceServers: list, expiresAt };
     console.log(
       "☁️ Cloudflare TURN via explicit CLOUDFLARE_TURN_CREDENTIALS_URL:",
-      new URL(ov.url).pathname // pathname only — token/query never logged
+      new URL(ov.url).pathname, // pathname only — token/query never logged
     );
     return list;
   })();
@@ -326,11 +326,11 @@ async function fetchCloudflareTurnIceServers() {
   const ov = turnCredentialsOverride();
   if (ov) {
     console.log(
-      "☁️ Cloudflare TURN: Route 1 active (explicit credentials URL, host-guarded)."
+      "☁️ Cloudflare TURN: Route 1 active (explicit credentials URL, host-guarded).",
     );
   } else if (CLOUDFLARE_TURN_ENABLED) {
     console.warn(
-      "☁️ Cloudflare TURN: account/service/token are set, but NO valid CLOUDFLARE_TURN_CREDENTIALS_URL (Route 1) — credential minting is DISABLED and calls will be STUN-only (mobile WILL hang) until you either (a) paste the credentials curl from your dashboard's 'Realtime documentation' into CLOUDFLARE_TURN_CREDENTIALS_URL, or (b) set the static TURN_* fallback vars (TURN_URL/TURN_HOST + TURN_STATIC_AUTH_SECRET, or TURN_USERNAME/TURN_PASSWORD) from the TURN Overview tab."
+      "☁️ Cloudflare TURN: account/service/token are set, but NO valid CLOUDFLARE_TURN_CREDENTIALS_URL (Route 1) — credential minting is DISABLED and calls will be STUN-only (mobile WILL hang) until you either (a) paste the credentials curl from your dashboard's 'Realtime documentation' into CLOUDFLARE_TURN_CREDENTIALS_URL, or (b) set the static TURN_* fallback vars (TURN_URL/TURN_HOST + TURN_STATIC_AUTH_SECRET, or TURN_USERNAME/TURN_PASSWORD) from the TURN Overview tab.",
     );
   }
 }
@@ -406,7 +406,7 @@ const buildIceServers = async () => {
         // the operator knows which of Route 1 / Route 2 to fix, latched once.
         console.warn(
           "⚠️ Cloudflare TURN (Route 1) unavailable — falling back to static TURN env if configured:",
-          e?.message || e
+          e?.message || e,
         );
       }
       // fall through to static/HMAC fallback below
@@ -425,7 +425,7 @@ const buildIceServers = async () => {
     if (!warnedNoTurn) {
       warnedNoTurn = true;
       console.warn(
-        "⚠️ No usable TURN: Cloudflare Route 1 unavailable (no valid CLOUDFLARE_TURN_CREDENTIALS_URL, or its fetch failed) AND no static TURN_URL/TURN_HOST fallback. 1-to-1 calls will FAIL on symmetric NAT / mobile carriers. Fix Route 1 (paste the credentials URL from the dashboard's 'Realtime documentation') or set the static TURN_* vars from the TURN Overview tab, or deploy coturn."
+        "⚠️ No usable TURN: Cloudflare Route 1 unavailable (no valid CLOUDFLARE_TURN_CREDENTIALS_URL, or its fetch failed) AND no static TURN_URL/TURN_HOST fallback. 1-to-1 calls will FAIL on symmetric NAT / mobile carriers. Fix Route 1 (paste the credentials URL from the dashboard's 'Realtime documentation') or set the static TURN_* vars from the TURN Overview tab, or deploy coturn.",
       );
     }
     return servers;
@@ -451,7 +451,7 @@ const buildIceServers = async () => {
     if (!warnedNoTurnCreds) {
       warnedNoTurnCreds = true;
       console.warn(
-        "⚠️ TURN URLs configured but NO credentials (need TURN_STATIC_AUTH_SECRET for HMAC, or TURN_USERNAME+TURN_PASSWORD for static). TURN will NOT be sent; mobile/cellular calls may fail. Calls will use STUN only."
+        "⚠️ TURN URLs configured but NO credentials (need TURN_STATIC_AUTH_SECRET for HMAC, or TURN_USERNAME+TURN_PASSWORD for static). TURN will NOT be sent; mobile/cellular calls may fail. Calls will use STUN only.",
       );
     }
     return servers;
@@ -489,13 +489,15 @@ const bump = (map, key, limit) => {
 // double-write a Call doc or double-emit a chat row). Keyed by callId + timestamp.
 const CHAT_DONE = new Map();
 
-// 🔒 ATTACKER-FIX: bound offline "missed call" writes. Without this, an
-// authenticated caller could hammer an OFFLINE match 20/min and each attempt
-// wrote a Call doc + a Message row + bumped the conversation -> storage/chat DoS
-// and a flooded inbox when the victim returns. The caller is still told "offline"
-// instantly every time; we just suppress the durable row to <=1 per pair/minute.
 const OFFLINE_COOLDOWN_MS = 60000;
 const offlineCooldown = new Map(); // "caller:callee" -> lastWriteTs
+
+// 🔒 ATTACKER-FIX (new push surface): bound wake-up PUSHES to <=1 per callee per 60s. The
+// findActiveBetween busy-guard already allows at most ONE pending call per pair at a time, but
+// after a 30s pending resolves missed an attacker could immediately re-call and re-push. This map
+// caps the push rate to an offline victim regardless of how fast the caller re-dials.
+const PUSH_COOLDOWN_MS = 60000;
+const pushCooldown = new Map(); // calleeId -> lastPushTs
 
 setInterval(() => {
   const now = Date.now();
@@ -508,6 +510,8 @@ setInterval(() => {
   const ocCut = now - 5 * 60 * 1000;
   for (const [k, v] of offlineCooldown.entries())
     if (v < ocCut) offlineCooldown.delete(k);
+  for (const [k, v] of pushCooldown.entries())
+    if (v < ocCut) pushCooldown.delete(k);
 }, 60 * 1000).unref?.();
 
 const watchdogs = new Map();
@@ -540,8 +544,6 @@ const persistCall = async (rec, status, endReason) => {
   }
 };
 
-// ✅ Boot-safe lazy Message access (no top-level import -> a wrong export can never
-// crash the server at boot, which matters given the standalone/replica-set fragility).
 let MessageModel = null; // null=unknown, false=unavailable, object=ready
 const getMessageModel = async () => {
   if (MessageModel !== null) return MessageModel;
@@ -552,6 +554,23 @@ const getMessageModel = async () => {
     MessageModel = false;
   }
   return MessageModel;
+};
+
+// Lazy, crash-safe access to the mobile push sender. push.js is ESM, so we dynamic-import
+// (the same pattern as getMessageModel) rather than a static import that would kill the socket
+// module at load if sendMobilePush isn't there yet. false = unavailable -> offline callee is NOT
+// woken by a push, but tap-to-join via manual app open STILL works through replay-on-connect.
+let PushSender = null;
+const getPushSender = async () => {
+  if (PushSender !== null) return PushSender;
+  try {
+    const mod = await import("../utils/push.js");
+    PushSender =
+      typeof mod.sendMobilePush === "function" ? mod.sendMobilePush : false;
+  } catch {
+    PushSender = false;
+  }
+  return PushSender;
 };
 
 // ✅ server terminal (status+endReason) -> chat callStatus the client CALL_LABEL knows.
@@ -639,7 +658,7 @@ const emitCallChatRow = async (io, rec, chatStatus, durationMs) => {
       console.error(
         "[call-chat] Message.create REJECTED -> call row is live-only and will vanish on refresh. Offending field(s):",
         paths,
-        '| Add them to server/models/Message.js (see instructions: add "call" to the type enum + declare the call fields).'
+        '| Add them to server/models/Message.js (see instructions: add "call" to the type enum + declare the call fields).',
       );
     }
 
@@ -649,7 +668,7 @@ const emitCallChatRow = async (io, rec, chatStatus, durationMs) => {
       (savedDoc.callStatus == null || savedDoc.callType == null)
     ) {
       console.warn(
-        "[call-chat] Message saved but call metadata was STRIPPED by strict schema. Declare callType/callStatus/durationMs/startedAt/endedAt/callId in server/models/Message.js so duration & label persist across refresh."
+        "[call-chat] Message saved but call metadata was STRIPPED by strict schema. Declare callType/callStatus/durationMs/startedAt/endedAt/callId in server/models/Message.js so duration & label persist across refresh.",
       );
     }
 
@@ -664,12 +683,12 @@ const emitCallChatRow = async (io, rec, chatStatus, durationMs) => {
               lastMessage: savedDoc._id,
               lastMessageAt: savedDoc.createdAt || endedAt,
             },
-          }
+          },
         );
       } catch (e) {
         console.error(
           "[call-chat] conversation lastMessage bump failed (non-fatal):",
-          e?.message || e
+          e?.message || e,
         );
       }
     }
@@ -746,7 +765,7 @@ const registerCallSocket = (io, socket) => {
             r,
             "failed",
             "error",
-            r.callerId === me ? r.calleeId : r.callerId
+            r.callerId === me ? r.calleeId : r.callerId,
           );
           return;
         }
@@ -786,6 +805,39 @@ const registerCallSocket = (io, socket) => {
       return true;
     }
   };
+
+  // TIER-1 TAP-TO-JOIN: when a callee's socket (re)connects — push tap, app resume, or cold start —
+  // replay any call that is STILL ringing for them, so the existing onRing -> phase:"incoming" ->
+  // CallListener -> navigate("Call") path shows the incoming screen and they can accept. Scoped to
+  // calleeId === me (a caller reconnecting sees nothing, since their pendings have callerId === me).
+  // Idempotent: the client's onRing dedupes by callId, so repeated replays within the ring window
+  // are ignored. Bounded by RING_TIMEOUT_MS — a tap after the window finds nothing (correctly missed).
+  void (async () => {
+    try {
+      const pendings = listActiveForUser(me).filter(
+        (r) => r.state === "ringing" && r.calleeId === me,
+      );
+      for (const rec of pendings) {
+        const caller = await User.findById(rec.callerId)
+          .select("name photos")
+          .lean();
+        const ice = await buildIceServers();
+        socket.emit("call:ring", {
+          callId: rec.callId,
+          from: {
+            _id: rec.callerId,
+            name: caller?.name || "Someone",
+            photo: caller?.photos?.[0]?.url || null,
+          },
+          mediaType: rec.mediaType,
+          iceServers: ice,
+          conversationId: rec.conversationId || null,
+        });
+      }
+    } catch (e) {
+      console.error("call replay-on-connect error:", e?.message || e);
+    }
+  })();
 
   socket.on("call:start", async ({ to, mediaType, conversationId } = {}) => {
     try {
@@ -847,7 +899,7 @@ const registerCallSocket = (io, socket) => {
         "| tokenSet=",
         Boolean(CLOUDFLARE_API_TOKEN),
         "| staticTurnSet=",
-        Boolean(TURN_URL_RAW || TURN_HOST)
+        Boolean(TURN_URL_RAW || TURN_HOST),
       );
       createCall({
         callId,
@@ -859,8 +911,14 @@ const registerCallSocket = (io, socket) => {
       });
       const rec = getCall(callId);
 
-      // ✅ never ring an offline user; still hand the client a callId (call:ready) so the
-      // shipped client dedupe by callId holds, then persist + emit a "missed" chat row.
+      // ✅ OFFLINE CALLEE = ring-out + one wake-up push (Tier-1 tap-to-join), NOT immediate reject.
+      // The old branch emitted call:rejected{offline} and tore the call down at once, so a closed-app
+      // callee could NEVER pick up (no live "ringing" record for call:accept). Now we keep the call
+      // RINGING with the same RING_TIMEOUT_MS window as the online path, hand the caller call:ready so
+      // they ring out, send ONE push to wake the callee, and replay call:ring on the callee's socket
+      // connect (Edit C). Flood bounds: findActiveBetween busy-guard + MAX_CONCURRENT cap pendings per
+      // caller/pair; pushCooldown caps pushes to <=1/callee/60s; the missed-row write stays gated by
+      // offlineCooldown exactly as before (now relocated to the timeout resolver).
       if (!isUserOnline(to)) {
         socket.emit("call:ready", {
           callId,
@@ -868,24 +926,49 @@ const registerCallSocket = (io, socket) => {
           mediaType,
           to: String(to),
         });
-        socket.emit("call:rejected", { callId, reason: "offline" });
         await safeLogAudit(ctx(), "call_offline", {
           targetUserId: String(to),
           mediaType,
           conversationId,
         });
         if (rec) {
-          // 🔒 ATTACKER-FIX: tell the caller "offline" every time, but only write the
-          // durable missed-call row once per pair per minute (bounds storage/chat spam).
-          const ck = `${me}:${String(to)}`;
-          const last = offlineCooldown.get(ck) || 0;
-          const nowTs = Date.now();
-          if (nowTs - last < OFFLINE_COOLDOWN_MS) {
-            clearRing(rec.callId);
-            takeCall(rec.callId); // drop from registry WITHOUT writing Call/Message
-          } else {
-            offlineCooldown.set(ck, nowTs);
-            await resolveCall(rec, "missed", "offline", null);
+          ringTimers.set(
+            callId,
+            setTimeout(() => {
+              const r = getCall(callId);
+              if (!r || r.state !== "ringing") return;
+              const ck = `${me}:${String(to)}`;
+              const last = offlineCooldown.get(ck) || 0;
+              const nowTs = Date.now();
+              if (nowTs - last < OFFLINE_COOLDOWN_MS) {
+                clearRing(callId);
+                takeCall(callId); // drop WITHOUT a durable row; caller's local no-answer timer ends UI
+              } else {
+                offlineCooldown.set(ck, nowTs);
+                void resolveCall(r, "missed", "offline", null); // persist missed row (now valid via Call.js enum fix); caller ends via its own no-answer timer, no unmapped reason emitted
+              }
+            }, RING_TIMEOUT_MS),
+          );
+          const pLast = pushCooldown.get(String(to)) || 0;
+          if (Date.now() - pLast >= PUSH_COOLDOWN_MS) {
+            pushCooldown.set(String(to), Date.now());
+            const sender = await getPushSender();
+            if (sender) {
+              const meUser = await User.findById(me).select("name").lean();
+              // H3: data carries IDS ONLY (no SDP/TURN/ICE/JWT); secrets stay on the authed socket.
+              void sender(String(to), {
+                title: meUser?.name || "Incoming call",
+                body:
+                  mediaType === "video"
+                    ? "Incoming video call"
+                    : "Incoming voice call",
+                data: { type: "call", callId, actorId: me, mediaType },
+              }).catch(() => {});
+            } else {
+              console.warn(
+                "⚠️ call.socket: sendMobilePush unavailable in utils/push.js — offline callee is NOT woken by a push until you apply the push.js merge. Tap-to-join via manual app open still works (Edit C replay).",
+              );
+            }
           }
         }
         return;
@@ -915,7 +998,7 @@ const registerCallSocket = (io, socket) => {
           const r = getCall(callId);
           if (r && r.state === "ringing")
             void resolveCall(r, "missed", "timeout", me);
-        }, RING_TIMEOUT_MS)
+        }, RING_TIMEOUT_MS),
       );
       await safeLogAudit(ctx(), "call_invited", {
         targetUserId: String(to),
@@ -942,7 +1025,7 @@ const registerCallSocket = (io, socket) => {
           rec,
           "rejected",
           auth.code === "blocked" ? "blocked" : "unmatched",
-          rec.callerId
+          rec.callerId,
         );
         await safeLogAudit(ctx(), "call_blocked_attempt", {
           reason: `accept_${auth.code}`,
@@ -1013,7 +1096,7 @@ const registerCallSocket = (io, socket) => {
           sdpMid:
             typeof candidate.sdpMid === "string"
               ? candidate.sdpMid.slice(0, 64)
-              : candidate.sdpMid ?? null,
+              : (candidate.sdpMid ?? null),
           sdpMLineIndex: Number.isInteger(candidate.sdpMLineIndex)
             ? candidate.sdpMLineIndex
             : null,
@@ -1064,8 +1147,8 @@ const registerCallSocket = (io, socket) => {
       const status = rec.connectedAt
         ? "ended"
         : rec.state === "ringing" && rec.calleeId === me
-        ? "rejected"
-        : "missed";
+          ? "rejected"
+          : "missed";
       const peer = rec.callerId === me ? rec.calleeId : rec.callerId;
       await resolveCall(rec, status, safeReason, peer);
       await safeLogAudit(ctx(), "call_ended", {

@@ -10,6 +10,7 @@ const END_REASONS = [
   "disconnected",
   "busy",
   "blocked",
+  "offline", // callee was offline at call:start; ring timed out -> persisted as missed
   "error",
 ];
 
