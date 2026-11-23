@@ -25,12 +25,10 @@ import {
   GradientButton,
   LinkRow,
   Stepper,
-  TurnstileBox,
 } from "../../components/ui";
 import { fonts, colors } from "../../theme";
 import { useAuth } from "../../context/AuthContext";
 import { api } from "../../api/client";
-import { useTurnstile } from "../../hooks/useTurnstile";
 
 export default function RegisterScreen() {
   const nav = useNavigation<any>();
@@ -39,12 +37,6 @@ export default function RegisterScreen() {
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const {
-    token: turnstileToken,
-    onToken: setTurnstileToken,
-    challengeKey: turnstileKey,
-    reset: resetTurnstile,
-  } = useTurnstile();
   // Form Load Time for security
   const [formLoadTime] = useState(() => Date.now());
 
@@ -92,7 +84,6 @@ export default function RegisterScreen() {
 
   const handleSendOTP = async () => {
     setErr("");
-    resetTurnstile();
     setOtpLoading(true);
 
     try {
@@ -112,10 +103,6 @@ export default function RegisterScreen() {
   };
 
   const handleVerifyOTP = async () => {
-    if (!turnstileToken) {
-      return setErr("Please complete the security check.");
-    }
-
     if (!otp || otp.length !== 6) {
       return setErr("Please enter a valid 6-digit OTP");
     }
@@ -130,13 +117,16 @@ export default function RegisterScreen() {
         dateOfBirth: dateOfBirth.toISOString().split("T")[0],
         gender,
         relationshipGoal,
-        turnstileToken,
+        // Native-client sentinel. The server exempts the mobile register path via the
+        // x-mm-mobile-attest header (short-circuits verifyTurnstile), so this value is
+        // IGNORED on mobile; it's sent only so the register schema's turnstileToken field
+        // still validates. Web sends a real token.
+        turnstileToken: "mobile-client-verified",
         website,
         _formLoadTime: formLoadTime,
       } as any);
     } catch (error: any) {
       setErr(error?.response?.data?.message || "Registration failed");
-      resetTurnstile();
     } finally {
       setOtpLoading(false);
     }
@@ -348,12 +338,12 @@ export default function RegisterScreen() {
                   display={Platform.OS === "ios" ? "spinner" : "default"}
                   maximumDate={
                     new Date(
-                      new Date().setFullYear(new Date().getFullYear() - 18)
+                      new Date().setFullYear(new Date().getFullYear() - 18),
                     )
                   }
                   onChange={(
                     event: DateTimePickerEvent,
-                    selectedDate?: Date
+                    selectedDate?: Date,
                   ) => {
                     setShowDatePicker(Platform.OS === "ios");
                     if (selectedDate) setDateOfBirth(selectedDate);
@@ -435,10 +425,6 @@ export default function RegisterScreen() {
                 autoComplete="one-time-code"
               />
 
-              <View style={{ marginTop: 8 }}>
-              <TurnstileBox key={turnstileKey} onToken={setTurnstileToken} />
-              </View>
-
               <TouchableOpacity
                 style={s.resendBtn}
                 onPress={handleSendOTP}
@@ -464,14 +450,12 @@ export default function RegisterScreen() {
                     ? "Verifying..."
                     : "Verify & Create Account"
                   : step === 3
-                  ? "Continue"
-                  : "Next Step"
+                    ? "Continue"
+                    : "Next Step"
               }
               onPress={step === 4 ? handleVerifyOTP : handleNext}
               loading={busy || (step === 4 && otpLoading)}
-              disabled={
-                step === 4 && (!otp || otp.length !== 6 || !turnstileToken)
-              }
+              disabled={step === 4 && (!otp || otp.length !== 6)}
             />
 
             {step > 1 && step < 4 && (

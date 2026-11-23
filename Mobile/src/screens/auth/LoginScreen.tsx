@@ -18,13 +18,7 @@ import {
   GoogleSignin,
   statusCodes,
 } from "@react-native-google-signin/google-signin";
-import {
-  Card,
-  Field,
-  GradientButton,
-  LinkRow,
-  TurnstileBox,
-} from "../../components/ui";
+import { Card, Field, GradientButton, LinkRow } from "../../components/ui";
 import ReactivateModal from "../../components/auth/ReactivateModal";
 import {
   classifyLoginError,
@@ -46,7 +40,6 @@ export default function LoginScreen() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [turnstile, setTurnstile] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -119,8 +112,8 @@ export default function LoginScreen() {
 
     if (!email.trim() || !password)
       return setErr("Enter your email and password.");
-
-    const effectiveToken = turnstile || "mobile-client-verified";
+    
+    const effectiveToken = "mobile-client-verified";
     setBusy(true);
     try {
       await login(email.trim(), password, effectiveToken);
@@ -413,14 +406,12 @@ export default function LoginScreen() {
               secure
             />
 
-            <TurnstileBox onToken={setTurnstile} />
-
             <View style={{ marginTop: 12 }}>
               <GradientButton
                 title="Login"
                 onPress={submit}
                 loading={busy}
-                disabled={busy || !turnstile}
+                disabled={busy}
               />
             </View>
 

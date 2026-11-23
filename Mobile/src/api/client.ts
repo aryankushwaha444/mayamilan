@@ -110,9 +110,14 @@ api.interceptors.request.use(async (config) => {
     JSON.stringify(compact),
   ).slice(0, 800);
 
+  const attest = process.env.EXPO_PUBLIC_MOBILE_ATTEST;
+  if (attest) {
+    config.headers["x-mm-mobile-attest"] = attest;
+  }
+
   return config;
 });
-
+5
 // ── Single-flight 401 handling ───────────────────────────────────────────────
 // AuthContext MAY register a refresher that returns a fresh access token (or null)
 // and persists it via SecureStore. If none is registered, we degrade to a one-shot
