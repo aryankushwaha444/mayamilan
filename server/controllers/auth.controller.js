@@ -75,6 +75,14 @@ const debugLog = (...args) => {
   if (!IS_PRODUCTION) console.log(...args);
 };
 
+const MOBILE_BYPASS_HEADER = "x-mm-mobile-attest";
+const isMobileTurnstileBypass = (req) => {
+  const provided = req.headers?.[MOBILE_BYPASS_HEADER];
+  const expected = process.env.MOBILE_TURNSTILE_BYPASS;
+  if (typeof provided !== "string" || !provided || !expected) return false;
+  return constantTimeCompare(provided, expected);
+};
+
 // 🔒 Strict string guard. Several auth endpoints (OTP / forgot / reset / change /
 // reactivate) read req.body fields WITHOUT a zod schema. Passing an object like
 // {"email":{"$ne":null}} straight into User.findOne({email}) turns it into a
@@ -479,10 +487,9 @@ export const register = async (req, res, next) => {
       });
     }
 
-    const isHuman = await verifyTurnstile(
-      validation.data.turnstileToken,
-      req.ip,
-    );
+    const isHuman =
+      isMobileTurnstileBypass(req) ||
+      (await verifyTurnstile(validation.data.turnstileToken, req.ip));
     if (!isHuman) {
       await logAudit(req, "registration_blocked", {
         email: validation.data.email,
@@ -618,10 +625,9 @@ export const login = async (req, res, next) => {
         .json({ success: true, message: "Login successful" });
     }
 
-    const isHuman = await verifyTurnstile(
-      validation.data.turnstileToken,
-      req.ip,
-    );
+    const isHuman =
+      isMobileTurnstileBypass(req) ||
+      (await verifyTurnstile(validation.data.turnstileToken, req.ip));
     if (!isHuman) {
       await logAudit(req, "login_blocked", {
         email: validation.data.email,
