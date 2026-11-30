@@ -14,6 +14,9 @@ import Navbar from "./components/Navbar.jsx";
 import { CallProvider } from "./context/CallContext.jsx"; // ✅ USED NOW
 import ScrollToTop from "./components/ScrollToTop.jsx";
 import InCallOverlay from "./components/InCallOverlay.jsx"; // ✅ CHANGED — the call UI itself (provider ≠ UI)
+import PrivacyPolicy from "./pages/PrivacyPolicy";
+import TermsOfService from "./pages/TermsOfService";
+import ContactUs from "./pages/ContactUs";
 
 // Roles the backend treats as administrative (mirror of server/middleware/auth.middleware.js ADMIN_ROLES).
 // NOTE: this is a UX/defense-in-depth mirror, NOT the security boundary. The server middleware is the
@@ -64,8 +67,8 @@ const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard.jsx"));
 const Users = lazy(() => import("./pages/admin/Users.jsx"));
 const UserDetails = lazy(() => import("./pages/admin/UserDetails.jsx"));
 const AdminReports = lazy(() => import("./pages/admin/AdminReports.jsx"));
-const AdminSuggestions = lazy(() =>
-  import("./pages/admin/AdminSuggestions.jsx")
+const AdminSuggestions = lazy(
+  () => import("./pages/admin/AdminSuggestions.jsx"),
 );
 
 // ═══════════════════════════════════════════
@@ -89,7 +92,7 @@ function isChunkLoadError(e) {
   return (
     name === "ChunkLoadError" ||
     /dynamically imported module|Importing a module script failed|Loading (CSS )?chunk|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(
-      msg
+      msg,
     )
   );
 }
@@ -195,7 +198,7 @@ class ChunkErrorBoundary extends Component {
       console.error(
         "[App] render/chunk error:",
         err?.message || err,
-        info?.componentStack
+        info?.componentStack,
       );
     } else {
       // eslint-disable-next-line no-console
@@ -324,6 +327,9 @@ function AppContent() {
             <Route path="/blog" element={<Blog />} />
             <Route path="/blog/:slug" element={<BlogPost />} />
             <Route path="/security-policy" element={<SecurityPolicy />} />
+            <Route path="/privacy" element={<PrivacyPolicy />} />
+            <Route path="/terms" element={<TermsOfService />} />
+            <Route path="/contact" element={<ContactUs />} />
 
             {/* ── PROTECTED (lazy) ───────────────────── */}
             <Route

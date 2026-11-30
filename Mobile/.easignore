@@ -1,0 +1,20 @@
+# Local build artifacts
+build-*.apk
+build-*.aab
+build-*.ipa
+
+# Android native build outputs
+android/app/build
+android/**/build
+android/**/.cxx
+
+# iOS native build outputs
+ios/build
+ios/Pods
+
+# Expo cache
+.expo
+
+# Misc
+*.hprof
+.DS_Store

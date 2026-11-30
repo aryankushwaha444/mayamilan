@@ -5,6 +5,9 @@
         "projectId": "719cbf3f-7f34-458e-81fb-462024b228b4"
       }
     },
-    "owner": "aryankushwaha123"
+    "owner": "aryankushwaha123",
+    "android": {
+      "package": "com.aryankushwaha123.datingportal"
+    }
   }
 }

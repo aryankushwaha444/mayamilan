@@ -1,0 +1,183 @@
+/* src/styles/pages/legal.css
+   Self-contained prose styling for Privacy / Terms / Contact.
+   Themeable: change the --legal-* tokens below to your brand values
+   (or map them to your src/styles/base/variables.css tokens) in ONE place.
+   Defaults echo the Maya Milan purple/pink accent without depending on
+   variable names I can't see. */
+
+.legalPage {
+  --legal-accent: #6d28d9;
+  --legal-accent-soft: #f3e8ff;
+  --legal-text: #1f2937;
+  --legal-muted: #6b7280;
+  --legal-heading: #111827;
+  --legal-bg: #ffffff;
+  --legal-border: #e5e7eb;
+  --legal-link: #6d28d9;
+
+  background: var(--legal-bg);
+  color: var(--legal-text);
+  min-height: 100%;
+  padding: 40px 20px 80px;
+  line-height: 1.7;
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.legalInner {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.legalHeader {
+  border-bottom: 1px solid var(--legal-border);
+  padding-bottom: 20px;
+  margin-bottom: 32px;
+}
+
+.legalKicker {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--legal-accent);
+  background: var(--legal-accent-soft);
+  padding: 4px 10px;
+  border-radius: 999px;
+  margin-bottom: 14px;
+}
+
+.legalTitle {
+  font-size: clamp(28px, 5vw, 38px);
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  color: var(--legal-heading);
+  margin: 0 0 10px;
+  line-height: 1.2;
+}
+
+.legalMeta {
+  font-size: 14px;
+  color: var(--legal-muted);
+}
+
+.legalMeta strong {
+  color: var(--legal-text);
+  font-weight: 600;
+}
+
+.legalSection {
+  margin: 0 0 30px;
+}
+
+.legalH2 {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--legal-heading);
+  margin: 0 0 12px;
+  line-height: 1.3;
+}
+
+.legalH3 {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--legal-heading);
+  margin: 18px 0 8px;
+}
+
+.legalP {
+  margin: 0 0 14px;
+}
+
+.legalList {
+  margin: 0 0 16px;
+  padding-left: 22px;
+}
+
+.legalList li {
+  margin: 0 0 8px;
+}
+
+.legalList li strong {
+  color: var(--legal-heading);
+}
+
+.legalLink,
+.legalPage a {
+  color: var(--legal-link);
+  text-decoration: none;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.legalLink:hover,
+.legalPage a:hover {
+  text-decoration: underline;
+}
+
+/* Contact page specifics */
+.legalContactCard {
+  border: 1px solid var(--legal-border);
+  border-radius: 14px;
+  padding: 22px 24px;
+  margin: 0 0 24px;
+  background: #fafafa;
+}
+
+.legalEmail {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--legal-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.legalTopicList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.legalTopic {
+  border: 1px solid var(--legal-border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  background: #fff;
+}
+
+.legalTopic h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  color: var(--legal-heading);
+}
+
+.legalTopic p {
+  margin: 0;
+  color: var(--legal-muted);
+  font-size: 15px;
+}
+
+.legalNote {
+  font-size: 14px;
+  color: var(--legal-muted);
+  border-left: 3px solid var(--legal-accent-soft);
+  padding: 10px 14px;
+  margin: 0 0 24px;
+  background: #fcfcfd;
+  border-radius: 0 8px 8px 0;
+}
+
+@media (max-width: 600px) {
+  .legalPage {
+    padding: 28px 16px 64px;
+    font-size: 15px;
+  }
+  .legalInner {
+    max-width: 100%;
+  }
+}

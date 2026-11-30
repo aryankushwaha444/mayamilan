@@ -6,7 +6,7 @@ const googleReversedClientId =
 export default {
   expo: {
     name: "Maya Milan",
-    slug: "mayamilan-mobile",
+    slug: "dating-portal",
 
     // Keep for Expo tooling/linking.
     // iOS URL scheme is explicitly defined below in CFBundleURLSchemes,
