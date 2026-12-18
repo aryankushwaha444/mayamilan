@@ -5,7 +5,7 @@
 import SEO from "../components/SEO"; // adjust props to your SEO component if needed
 import "../styles/pages/legal.css";
 
-const CONTACT_EMAIL = "info@aaryankushawaha.com";
+const CONTACT_EMAIL = "info@aaryankushawaha.com.np";
 
 export default function TermsOfService() {
   return (
@@ -18,25 +18,14 @@ export default function TermsOfService() {
         <header className="legalHeader">
           <span className="legalKicker">Legal</span>
           <h1 className="legalTitle">Terms of Service</h1>
-          <p className="legalMeta">
-            <strong>Operator:</strong> [Legal Entity Name], [Registered Address]
-            · <strong>Contact:</strong>{" "}
-            <a className="legalLink" href={`mailto:${CONTACT_EMAIL}`}>
-              {CONTACT_EMAIL}
-            </a>
-          </p>
-          <p className="legalMeta">
-            <strong>Effective date:</strong> [Effective Date] ·{" "}
-            <strong>Last updated:</strong> November 30, 2026
-          </p>
         </header>
 
         <p className="legalNote">
           These Terms (“Terms”) govern your use of the Maya Milan website and
-          mobile apps (the “Service”), operated by [Legal Entity Name] (“we”,
-          “us”, “our”). By creating an account or using the Service you agree to
-          these Terms and to our Privacy Policy. If you do not agree, do not use
-          the Service.
+          mobile apps (the “Service”), operated by [Ryan Digital Servises LLC]
+          (“we”, “us”, “our”). By creating an account or using the Service you
+          agree to these Terms and to our Privacy Policy. If you do not agree,
+          do not use the Service.
         </p>
 
         <section className="legalSection">
@@ -230,7 +219,7 @@ export default function TermsOfService() {
             <a className="legalLink" href={`mailto:${CONTACT_EMAIL}`}>
               {CONTACT_EMAIL}
             </a>{" "}
-            or write to [Legal Entity Name], [Registered Address].
+            or write to [Ryan Digital Services LLC].
           </p>
         </section>
       </div>

@@ -36,7 +36,7 @@ export default function ContactUs() {
             ✉ {CONTACT_EMAIL}
           </a>
           <p className="legalMeta" style={{ marginTop: 10 }}>
-            Postal: [Legal Entity Name], [Registered Address]
+            Postal: [Ryan Digital Services LLC]
           </p>
         </div>
 

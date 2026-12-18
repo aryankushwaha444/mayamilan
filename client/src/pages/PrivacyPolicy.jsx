@@ -24,14 +24,13 @@ export default function PrivacyPolicy() {
           <span className="legalKicker">Legal</span>
           <h1 className="legalTitle">Privacy Policy</h1>
           <p className="legalMeta">
-            <strong>Operator:</strong> [Legal Entity Name], [Registered Address]
-            · <strong>Contact:</strong>{" "}
+            <strong>Operator:</strong> [Ryan Digital Services LLC]
+            . <strong>Contact:</strong>{" "}
             <a className="legalLink" href={`mailto:${CONTACT_EMAIL}`}>
               {CONTACT_EMAIL}
             </a>
           </p>
           <p className="legalMeta">
-            <strong>Effective date:</strong> [Effective Date] ·{" "}
             <strong>Last updated:</strong> November 30, 2026
           </p>
         </header>
@@ -316,7 +315,7 @@ export default function PrivacyPolicy() {
             <a className="legalLink" href={`mailto:${CONTACT_EMAIL}`}>
               {CONTACT_EMAIL}
             </a>{" "}
-            or write to [Legal Entity Name], [Registered Address].
+            or write to [Ryan Digital Services LLC].
           </p>
         </section>
       </div>

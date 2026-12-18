@@ -1,5 +1,7 @@
 import { NavLink } from "react-router-dom";
 
+const LOGO = `${import.meta.env.BASE_URL}images/logo.png`;
+
 function Footer() {
   const currentYear = new Date().getFullYear();
 
@@ -15,7 +17,7 @@ function Footer() {
           >
             <span className="brand-logo">
               <img
-                src="./images/logo.png"
+                src={LOGO}
                 alt="Maya~Milan Dating App Logo"
                 width="40"
                 height="40"
@@ -33,7 +35,7 @@ function Footer() {
             and find someone special.
           </p>
 
-          {/* ✅ SOCIALS - Uncommented with security attributes */}
+          {/* SOCIALS */}
           <div
             className="footer-socials"
             role="list"
@@ -48,6 +50,7 @@ function Footer() {
             >
               <i className="bi bi-globe" aria-hidden="true"></i>
             </a>
+
             <a
               href="https://www.facebook.com/rupnarayan444/"
               aria-label="Follow us on Facebook"
@@ -57,6 +60,7 @@ function Footer() {
             >
               <i className="bi bi-facebook" aria-hidden="true"></i>
             </a>
+
             <a
               href="https://www.linkedin.com/in/aryan-kushwaha-47479033b/"
               aria-label="Connect on LinkedIn"
@@ -69,7 +73,7 @@ function Footer() {
           </div>
         </div>
 
-        {/* ✅ DISCOVER - Only public routes */}
+        {/* DISCOVER */}
         <nav className="footer-column" aria-label="Discover navigation">
           <h3>Discover</h3>
 
@@ -99,7 +103,7 @@ function Footer() {
           </NavLink>
         </nav>
 
-        {/* ✅ ACCOUNT - Only public/auth routes */}
+        {/* ACCOUNT */}
         <nav className="footer-column" aria-label="Account navigation">
           <h3>Account</h3>
 
@@ -119,7 +123,7 @@ function Footer() {
           </NavLink>
         </nav>
 
-        {/* ✅ SUPPORT + LEGAL */}
+        {/* SUPPORT + LEGAL */}
         <nav className="footer-column" aria-label="Support navigation">
           <h3>Support</h3>
 
