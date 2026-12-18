@@ -87,7 +87,7 @@ export default function RegisterScreen() {
     setOtpLoading(true);
 
     try {
-      await api.post("/auth/send-otp", {
+      await api.post("/api/auth/send-otp", {
         email: email.trim(),
         name: name.trim(),
         website: website, // Honeypot
@@ -126,7 +126,16 @@ export default function RegisterScreen() {
         _formLoadTime: formLoadTime,
       } as any);
     } catch (error: any) {
-      setErr(error?.response?.data?.message || "Registration failed");
+      // normalizeAuthError strips .response on purpose (enumeration defense), so the
+      // real status lives on error.status and the SAFE message on error.message.
+      if (__DEV__)
+        console.warn(
+          "[register] status=",
+          error?.status,
+          "msg=",
+          error?.message,
+        );
+      setErr(error?.message || "Registration failed");
     } finally {
       setOtpLoading(false);
     }
