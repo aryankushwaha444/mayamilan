@@ -3,3 +3,11 @@ node_modules/
 .DS_Store
 dist/
 .vite/
+# Local mobile build artifacts — never commit binaries
+Mobile/build-*.apk
+Mobile/build-*.aab
+Mobile/build-*.ipa
+Mobile/android/**/build/
+Mobile/android/**/.cxx/
+Mobile/ios/build/
+Mobile/.expo/
