@@ -149,6 +149,10 @@ export default function RegisterScreen() {
       if (!/^\S+@\S+\.\S+$/.test(email)) return setErr("Enter a valid email");
       if (password.length < 8)
         return setErr("Password must be at least 8 characters");
+      if (!/^(?=.*[A-Za-z])(?=.*\d).+$/.test(password))
+        return setErr(
+          "Password must contain at least one letter and one number",
+        );
       if (password !== confirmPassword) return setErr("Passwords do not match");
       setStep(2);
       return;

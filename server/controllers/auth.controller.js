@@ -780,26 +780,22 @@ export const login = async (req, res, next) => {
 
     trackLoginAttempt(email, true);
 
-    // ✅ 2FA GATE (parity with web /google/callback and with password login): an account with 2FA
-    //    enabled must NEVER receive a session from the mobile Google path. Issue a short-lived,
-    //    purpose-bound pending token — cookie for cookie-jar clients AND in the body for mobile
-    //    (RN may not persist httpOnly cookies) — and require /oauth/2fa to finish.
+    // ✅ 2FA GATE (password login): an account with 2FA enabled must NOT receive a session until the
+    //    TOTP/backup code is verified. Issue a short-lived, purpose-bound "2fa-pending" token — cookie
+    //    for cookie-jar clients AND in the body for mobile (RN may not persist httpOnly cookies) — and
+    //    require /login/2fa (loginWith2FA, which verifies type "2fa-pending") to finish.
     if (user.twoFactorEnabled) {
-      const tempToken = generateTempToken(
-        user._id.toString(),
-        "oauth-2fa-pending",
-      );
-      res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
-      await logAudit(req, "mobile_login_2fa_required", {
+      const tempToken = generateTempToken(user._id.toString(), "2fa-pending");
+      res.cookie("login2faPending", tempToken, PENDING_2FA_COOKIE);
+      await logAudit(req, "login_2fa_required", {
         email: user.email,
         userId: user._id,
-        provider: "google",
       });
       return res.status(401).json({
         success: false,
         message: "Two-factor authentication required",
         requires2FA: true,
-        isOAuth2FA: true,
+        isOAuth2FA: false,
         tempToken,
       });
     }
@@ -1066,6 +1062,30 @@ export const mobileGoogleLogin = async (req, res, next) => {
       user.oauthProvider = "google";
       if (!user.isVerified) user.isVerified = true;
       await user.save();
+    }
+
+    // ✅ 2FA GATE (mobile Google path, parity with web /google/callback): an account with 2FA enabled
+    //    must NEVER receive a session from mobile Google. Issue a short-lived, purpose-bound
+    //    "oauth-2fa-pending" token — cookie for cookie-jar clients AND in the body for mobile (RN may
+    //    not persist httpOnly cookies) — and require /oauth/2fa (completeOAuth2FA) to finish.
+    if (user.twoFactorEnabled) {
+      const tempToken = generateTempToken(
+        user._id.toString(),
+        "oauth-2fa-pending",
+      );
+      res.cookie("oauth2faPending", tempToken, PENDING_2FA_COOKIE);
+      await logAudit(req, "mobile_login_2fa_required", {
+        email: user.email,
+        userId: user._id,
+        provider: "google",
+      });
+      return res.status(401).json({
+        success: false,
+        message: "Two-factor authentication required",
+        requires2FA: true,
+        isOAuth2FA: true,
+        tempToken,
+      });
     }
 
     // 5. Generate JWT and session using the existing secure helper.
